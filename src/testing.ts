@@ -115,6 +115,15 @@ export async function checkSheet(page: PageLike, { sheet, open, back = true, ine
     document.body.style.minHeight = '300vh';
     window.scrollTo(0, 120);
   });
+  /** How far a finger moves the page, with no sheet over it. */
+  const scrolls = async (): Promise<number> => {
+    const from = (await see()).scrollY;
+    await swipe(page, { x: 195, y: 400 }, { x: 195, y: 250 });
+    await settle();
+    return (await see()).scrollY - from;
+  };
+  // Some pages are one screen and never scroll: theirs to say, not the sheet's.
+  const scrolled = await scrolls();
   let base = 0;
   const reopen = async (): Promise<Seen | null> => {
     if (!(await see()).open) {
@@ -218,12 +227,6 @@ export async function checkSheet(page: PageLike, { sheet, open, back = true, ine
     }
   }
   // Closed, the page is the person's again.
-  if (!(await see()).open) {
-    base = (await see()).scrollY;
-    const x = 195;
-    await swipe(page, { x, y: 400 }, { x, y: 250 });
-    await settle();
-    if ((await see()).scrollY <= base) faults.push('closed, it still holds the page: it does not scroll');
-  }
+  if (scrolled > 0 && !(await see()).open && (await scrolls()) <= 0) faults.push('closed, it still holds the page: it does not scroll');
   return faults;
 }

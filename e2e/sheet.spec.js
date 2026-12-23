@@ -21,6 +21,12 @@ test('the check sees a sheet that only looks like one', async ({ page }) => {
   expect(faults.join('\n')).toMatch(/swipe down from the grabber did not close it/);
 });
 
+test('a page that is one screen is not blamed for not scrolling', async ({ page }) => {
+  await page.goto(URL);
+  await page.addStyleTag({ content: 'html, body { overflow: hidden !important; }' });
+  expect(await checkSheet(page, { sheet: '#menu', open: () => click(page, '[data-open=menu]') })).toEqual([]);
+});
+
 test('a long sheet scrolls; scrolled, a drag scrolls it back and only the grabber closes it', async ({ page }) => {
   await page.goto(URL);
   await page.evaluate(() => scrollTo(0, 300));
