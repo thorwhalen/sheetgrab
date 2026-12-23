@@ -32,7 +32,9 @@ describe('attachSheet', () => {
     expect(flush.grabber.style.borderRadius).toBe('inherit');
     flush.detach();
     panel.style.padding = '0 16px';
-    expect(attach().grabber.style.borderRadius).toMatch(/^0(px)?$/);
+    const padded = attach();
+    expect(padded.grabber.style.borderRadius).toMatch(/^0(px)?$/);
+    padded.detach();
   });
 
   it('says why it closes, and nothing once detached', () => {
