@@ -69,6 +69,8 @@ export function createSteps(win: StepsWindow): Steps {
   let flushing = false;
   /** `popstate`s our own `go` will cause, and where the page was scrolled when it was called. */
   let ownPops = 0;
+  /** The last of them only turns Forward back from a dead step: what that step remembers is old. */
+  let turnedBack = false;
   let giveUp: ReturnType<typeof setTimeout> | undefined;
   let scrolled = { x: 0, y: 0 };
   /** The page is on its way to another document. */
@@ -121,7 +123,9 @@ export function createSteps(win: StepsWindow): Steps {
       // Only a step was crossed: the page shows what it showed.
       e.stopImmediatePropagation();
       crossed = { from: left.href, to: here.href };
-      if (from > to && left.href !== here.href) {
+      const old = own && turnedBack;
+      turnedBack = false;
+      if (from > to && left.href !== here.href && !old) {
         replace(here.state, '', left.href);
         look();
       }
@@ -135,7 +139,9 @@ export function createSteps(win: StepsWindow): Steps {
         for (const s of closing.reverse()) s.close();
       } else if (dead > 0) {
         // Forward onto a dead step: on to the place over it, or back if there is none.
-        go(!own && read(here.state, UNDER_KEY) ? 1 : -dead);
+        const on = !own && Boolean(read(here.state, UNDER_KEY));
+        turnedBack = !own && !on;
+        go(on ? 1 : -dead);
       }
       return;
     }

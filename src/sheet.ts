@@ -32,8 +32,8 @@ export interface SheetOptions {
    * An empty string makes it a bare handle, for a sheet that has a close button of its own.
    */
   grabberLabel?: string;
-  /** Hold the page still. Default true. */
-  lock?: boolean;
+  /** Hold the page still. Default true. A function is asked again when the window changes: `() => isBottomSheet(panel)` for a panel the page is used beside when it stands at the side. */
+  lock?: boolean | (() => boolean);
   /** Make everything beside the panel inert. Default: true, except for a modal `<dialog>`, which already does. */
   inert?: boolean;
   /** Close on Escape. Default true. */
@@ -176,17 +176,23 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
   undo.push(grabber.undo);
   let sheet = enabled();
   let keyboard: Keyboard | null = null;
+  let letPageGo: (() => void) | null = null;
+  undo.push(() => letPageGo?.());
   const measure = (): void => {
     if (keyboard?.up()) return;
     sheet = enabled();
     grabber.el.style.display = sheet ? 'flex' : 'none';
+    if (typeof lock === 'function' ? lock() : lock) letPageGo ??= lockPage(panel);
+    else {
+      letPageGo?.();
+      letPageGo = null;
+    }
   };
   measure();
   on(window, 'resize', measure);
   undo.push(attachSwipe(panel, { onClose: () => close('swipe'), enabled: () => sheet, grabber: grabber.el, ...(reducedMotion && { reducedMotion }), ...(tuning && { tuning }) }));
   if (grabber.el instanceof HTMLButtonElement) on(grabber.el, 'click', () => close('grabber'));
 
-  if (lock) undo.push(lockPage(panel));
   quiet();
   keyboard = standOnKeyboard(panel, () => sheet, measure);
   undo.push(keyboard.release);

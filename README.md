@@ -42,7 +42,7 @@ A panel that turns into a side column or a centred box on a wide window stops be
 | `enabled()` | reaches the bottom, nearly full width | whether the panel is a sheet now |
 | `backdrop` | the dialog's own | the element drawn behind the panel |
 | `grabberLabel` | `Close` | the grabber is a button with this name; `''` makes it a bare handle, for a sheet with its own close button |
-| `lock`, `inert`, `escape`, `back` | `true` | switch a part off when the host already does it (`inert` is off for a modal dialog, which does) |
+| `lock`, `inert`, `escape`, `back` | `true` | switch a part off when the host already does it; `lock` may be a function, asked again when the window changes (`inert` is off for a modal dialog, which does) |
 | `reducedMotion()`, `tuning` | the system's; `SWIPE_DEFAULTS` | |
 
 Place the grabber yourself with an empty `<div data-sheet-grabber></div>` in the panel (in React, render it and call `attachSheet` from a ref). Style it with `--sheetgrab-color`, `--sheetgrab-opacity` and `--sheetgrab-height`. A control with a vertical drag of its own keeps it if it is a slider, has `touch-action: none`, or carries `data-own-drag`.

@@ -126,6 +126,9 @@ export async function checkSheet(page: PageLike, { sheet, open, back = true, esc
   };
   // Some pages are one screen and never scroll: theirs to say, not the sheet's.
   const scrolled = await scrolls();
+  /** What a lock writes, for a page the finger cannot scroll where it is tried. */
+  const held = (): Promise<string> => page.evaluate(() => [document.documentElement, document.body].map((e) => `${e.style.overflow}|${e.style.touchAction}`).join());
+  const free = await held();
   let base = 0;
   const reopen = async (): Promise<Seen | null> => {
     if (!(await see()).open) {
@@ -229,6 +232,9 @@ export async function checkSheet(page: PageLike, { sheet, open, back = true, esc
     }
   }
   // Closed, the page is the person's again.
-  if (scrolled > 0 && !(await see()).open && (await scrolls()) <= 0) faults.push('closed, it still holds the page: it does not scroll');
+  if (!(await see()).open) {
+    if (scrolled > 0 && (await scrolls()) <= 0) faults.push('closed, it still holds the page: it does not scroll');
+    else if ((await held()) !== free) faults.push('closed, it still holds the page: its overflow or touch-action is not what it was');
+  }
   return faults;
 }

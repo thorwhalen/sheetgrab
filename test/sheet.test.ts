@@ -37,6 +37,19 @@ describe('attachSheet', () => {
     padded.detach();
   });
 
+  it('holds the page or not as the window changes, when asked with a function', () => {
+    let hold = false;
+    const s = attach({ lock: () => hold });
+    const held = () => document.body.style.overflow;
+    const seen = [held()];
+    for (hold of [true, false, true]) {
+      window.dispatchEvent(new Event('resize'));
+      seen.push(held());
+    }
+    s.detach();
+    expect([...seen, held()]).toEqual(['', 'hidden', '', 'hidden', '']);
+  });
+
   it('says why it closes, and nothing once detached', () => {
     const s = attach();
     s.grabber.click();

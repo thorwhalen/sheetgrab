@@ -99,6 +99,21 @@ describe('Back', () => {
     expect(tab.press(-1)).toBe('/');
   });
 
+  it('Forward onto a forgotten step does not bring its old address back', () => {
+    const release = steps.open(close);
+    tab.win.history.replaceState(tab.win.history.state, '', '/list#two');
+    release();
+    vi.advanceTimersByTime(1_000);
+    tab.win.history.replaceState(tab.win.history.state, '', '/list#three');
+    expect([tab.press(1), tab.at]).toEqual(['/list#three', 1]);
+    // The next sheet's changes are carried down as ever.
+    const again = steps.open(close);
+    tab.win.history.replaceState(tab.win.history.state, '', '/list#four');
+    again();
+    vi.advanceTimersByTime(1_000);
+    expect([tab.win.location.href, tab.at]).toEqual(['/list#four', 1]);
+  });
+
   it('one sheet that opens another in the same moment', () => {
     const release = steps.open(vi.fn());
     release();
