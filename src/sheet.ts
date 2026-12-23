@@ -69,10 +69,12 @@ function drawGrabber(panel: HTMLElement, label: string): { el: HTMLElement; undo
     el.type = 'button';
     el.setAttribute('aria-label', label);
   } else el.setAttribute('aria-hidden', 'true');
+  // Content scrolls under it. Inside a padded panel it stands clear of the panel's round corners, and its own would let the text through.
+  const padded = parseFloat(getComputedStyle(panel).paddingLeft) > 0;
   // Inline, so there is no stylesheet to forget; a host restyles it through the custom properties.
   Object.assign(el.style, {
     display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none', position: 'sticky', top: '0', zIndex: '1', boxSizing: 'border-box',
-    width: '100%', height: 'var(--sheetgrab-height, 24px)', minHeight: '0', margin: '0', padding: '0', border: '0', borderRadius: 'inherit', background: 'inherit', color: 'inherit',
+    width: '100%', height: 'var(--sheetgrab-height, 24px)', minHeight: '0', margin: '0', padding: '0', border: '0', borderRadius: padded ? '0' : 'inherit', background: 'inherit', color: 'inherit',
     boxShadow: 'none', cursor: 'grab', touchAction: 'none', userSelect: 'none', webkitUserSelect: 'none', webkitTapHighlightColor: 'transparent',
   });
   const bar = document.createElement('span');

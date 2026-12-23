@@ -27,6 +27,14 @@ describe('attachSheet', () => {
     expect(document.body.outerHTML.replaceAll(' style=""', '')).toBe(before);
   });
 
+  it('takes the panel\'s round corners at its edge, and none inside its padding: text scrolls under it', () => {
+    const flush = attach();
+    expect(flush.grabber.style.borderRadius).toBe('inherit');
+    flush.detach();
+    panel.style.padding = '0 16px';
+    expect(attach().grabber.style.borderRadius).toMatch(/^0(px)?$/);
+  });
+
   it('says why it closes, and nothing once detached', () => {
     const s = attach();
     s.grabber.click();
