@@ -73,6 +73,15 @@ test('the page is usable again: it scrolls, and nothing of the sheet is left on 
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(50);
 });
 
+test('a page wider than the phone does not shift when a sheet opens', async ({ page }) => {
+  await page.goto(URL);
+  await page.addStyleTag({ content: 'main { width: 430px; background: #eee; } header { text-align: right; }' });
+  const at = () => page.evaluate(() => { const r = document.getElementById('link').getBoundingClientRect(); return [r.left, r.right]; });
+  const before = await at();
+  await click(page, '[data-open=menu]');
+  expect(await at()).toEqual(before);
+});
+
 test('a panel that becomes a side column is no sheet: no grabber', async ({ page }) => {
   await page.goto(URL);
   await click(page, '[data-open=panel]');

@@ -65,11 +65,13 @@ export function lockPage(panel: HTMLElement): () => void {
   if (!held) {
     const root = document.documentElement;
     const el = (getComputedStyle(root).overflowY || 'visible') === 'visible' ? document.body : root;
-    const bar = window.innerWidth - root.clientWidth;
     held = { el, overflow: el.style.overflow, paddingRight: el.style.paddingRight, x: window.scrollX, y: window.scrollY };
-    // A classic scrollbar that goes away would shift the page sideways: its width is kept.
-    if (bar > 0 && root.clientWidth > 0 && !getComputedStyle(root).scrollbarGutter?.includes('stable')) el.style.paddingRight = `${parseFloat(getComputedStyle(el).paddingRight || '0') + bar}px`;
+    // A classic scrollbar that goes away would shift the page sideways: the width it gave back is kept.
+    // Measured, not worked out from `innerWidth`, which is larger too on a phone whose page is too wide.
+    const width = root.clientWidth;
     el.style.overflow = 'hidden';
+    const gained = root.clientWidth - width;
+    if (gained > 0) el.style.paddingRight = `${parseFloat(getComputedStyle(el).paddingRight || '0') + gained}px`;
     document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
     document.addEventListener('touchmove', onTouchMove, { passive: false });
   }
