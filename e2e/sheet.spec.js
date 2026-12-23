@@ -46,6 +46,18 @@ test('a long sheet scrolls; scrolled, a drag scrolls it back and only the grabbe
   expect(await page.evaluate(() => scrollY)).toBe(300);
 });
 
+test('a short sheet that grows can be scrolled', async ({ page }) => {
+  await page.goto(URL);
+  await click(page, '[data-open=menu]');
+  const panes = () => page.evaluate(() => getComputedStyle(document.getElementById('menu')).touchAction);
+  expect(await panes()).toBe('pinch-zoom');
+  await page.evaluate(() => { for (let i = 0; i < 30; i++) document.querySelector('#menu .rows').append(Object.assign(document.createElement('button'), { textContent: i })); });
+  await expect.poll(panes).toBe('auto');
+  await swipe(page, { x: 195, y: 500 }, { x: 195, y: 250 });
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => document.getElementById('menu').scrollTop)).toBeGreaterThan(100);
+});
+
 test('a slow drag back and a sideways drag close nothing; a tap on the grabber does', async ({ page }) => {
   await page.goto(URL);
   await click(page, '[data-open=menu]');
@@ -160,6 +172,10 @@ test.describe('Back, where the browser sends no close request', () => {
     expect(await search(page)).toBe('?view=other');
     await back(page);
     expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=list', '?view=list']);
+    await page.evaluate(() => history.forward());
+    await page.waitForTimeout(300);
+    expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=other', '?view=other']);
+    await back(page);
     await back(page);
     expect(await search(page)).toBe('');
   });

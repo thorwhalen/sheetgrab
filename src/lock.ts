@@ -71,6 +71,30 @@ const onTouchMove = (e: TouchEvent): void => {
   if (from.refuse && e.cancelable) e.preventDefault();
 };
 
+/**
+ * A panel that is a scroller lets a finger pan, and in iOS Safari a pan with nothing to move there is the
+ * page's: while the panel shows all it has, a finger pans nothing on it either. Returns the release.
+ */
+function holdShortPanel(panel: HTMLElement): () => void {
+  if (typeof ResizeObserver !== 'function' || panel.style.touchAction) return () => undefined;
+  const fit = (): void => {
+    const short = panel.scrollHeight <= panel.clientHeight && panel.scrollWidth <= panel.clientWidth;
+    panel.style.touchAction = short ? 'pinch-zoom' : '';
+  };
+  // What makes it longer is a child that grows, or a new one.
+  const sizes = new ResizeObserver(fit);
+  const watch = (): void => [panel, ...panel.children].forEach((el) => sizes.observe(el));
+  const children = new MutationObserver(() => (watch(), fit()));
+  watch();
+  children.observe(panel, { childList: true });
+  fit();
+  return () => {
+    sizes.disconnect();
+    children.disconnect();
+    panel.style.touchAction = '';
+  };
+}
+
 /** Hold the page still behind `panel`. Returns the release. */
 export function lockPage(panel: HTMLElement): () => void {
   panels.push(panel);
@@ -88,10 +112,12 @@ export function lockPage(panel: HTMLElement): () => void {
     for (const type of TOUCHES) document.addEventListener(type, onTouches, { passive: true, capture: true });
     document.addEventListener('touchmove', onTouchMove, { passive: false });
   }
+  const free = holdShortPanel(panel);
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    free();
     panels.splice(panels.lastIndexOf(panel), 1);
     if (panels.length > 0 || !held) return;
     const { el, overflow, paddingRight, touchAction, x, y } = held;

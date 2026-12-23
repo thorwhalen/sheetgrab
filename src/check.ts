@@ -21,7 +21,8 @@ const between = (n: number | null, lo: number, hi: number): boolean => n !== nul
 /** A bar 24 to 72 px wide and 3 to 8 px high. */
 const bar = (w: number | null, h: number | null): boolean => between(w, 24, 72) && between(h, 3, 8);
 const CENTRED = /margin(?:-?inline|-?left)?\s*:[^;,]*\bauto\b|left\s*:\s*['"]?50%|(?:(?:justify|place|align)-self|(?:justify|place|align)Self)\s*:\s*['"]?center/i;
-const NAMED = /grab|grip|handle|pill/i;
+/** Not `handleClose`, a function's name. */
+const NAMED = /grab|grip|handle(?![a-z(])|pill/i;
 
 const tw = (cls: string, side: 'h' | 'w'): number | null => {
   const m = new RegExp(`(?:^|\\s|:)${side}-(?:\\[(\\d*\\.?\\d+)(px|rem)\\]|(\\d*\\.?\\d+))(?=\\s|$)`).exec(cls);

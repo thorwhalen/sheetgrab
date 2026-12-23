@@ -116,6 +116,8 @@ describe('Back', () => {
     expect(tab.at).toBe(1);
     expect(tab.press(1)).toBe('/other');
     expect([tab.press(-1), tab.press(-1)]).toEqual(['/list', '/']);
+    // What the page shows is what the router was last told.
+    expect(tab.routed).toEqual(['/list', '/other', '/list', '/']);
   });
 
   it('a place opened over a sheet that stays: the router is told of both ways, then Back closes the sheet', () => {
@@ -147,6 +149,42 @@ describe('Back', () => {
     openAndClose();
     tab.visit('/next');
     expect([tab.press(-1), tab.routed]).toEqual(['/', ['/']]);
+  });
+
+  it('a press still owed is told to the router', () => {
+    steps.open(close)();
+    for (const fn of tab.listeners.beforeunload!) fn({ stopImmediatePropagation: () => undefined });
+    vi.advanceTimersByTime(1_000);
+    expect([tab.press(-1), tab.routed]).toEqual(['/', ['/']]);
+  });
+
+  it('a download begun from the sheet leaves a dead step: the next sheet still closes at the first Back', () => {
+    steps.open(vi.fn())();
+    for (const fn of tab.listeners.beforeunload!) fn({ stopImmediatePropagation: () => undefined });
+    vi.advanceTimersByTime(1_000);
+    steps.open(close);
+    expect([tab.press(-1), close.mock.calls.length]).toEqual(['/list', 1]);
+    expect(tab.press(-1)).toBe('/');
+  });
+
+  it("a page's own writes cannot unmake a step, nor make one", () => {
+    steps.open(close);
+    tab.win.history.replaceState(null, '', '/list?q=2');
+    expect([tab.press(-1), close.mock.calls.length]).toEqual(['/list?q=2', 1]);
+    const release = steps.open(close);
+    tab.win.history.pushState(tab.win.history.state, '', '/copy');
+    release();
+    vi.advanceTimersByTime(1_000);
+    expect(tab.win.location.href).toBe('/copy');
+    expect([tab.press(-1), tab.press(-1)]).toEqual(['/list?q=2', '/']);
+  });
+
+  it('a step back that the browser takes long over is still ours', () => {
+    const go = tab.win.history.go;
+    steps.open(close)();
+    tab.win.history.go = (n) => void setTimeout(() => go(n), 600);
+    vi.advanceTimersByTime(2_000);
+    expect([tab.at, tab.win.location.href, tab.routed]).toEqual([1, '/list', []]);
   });
 
   it('leaves the page scrolled where the action that closed the sheet put it', () => {

@@ -38,18 +38,28 @@ export interface Steps {
 
 /** Long enough for a navigation the sheet's own action began to show itself; too short to press Back in. */
 const LEAVE_MS = 20;
-/** A `go` with nowhere to go says nothing: after this long its `popstate` is not coming. */
+/** A `go` that may have nowhere to go says nothing: after this long its `popstate` is not coming. */
 const POP_MS = 400;
 
+const MARKERS = [STEP_KEY, BASE_KEY, UNDER_KEY];
 const read = (state: unknown, key: string): unknown => (typeof state === 'object' && state !== null ? (state as Record<string, unknown>)[key] : undefined);
-const depth = (state: unknown): number => Number(read(state, STEP_KEY) ?? 0);
+const depthOf = (state: unknown): number => Number(read(state, STEP_KEY) ?? 0);
+const baseOf = (state: unknown): unknown => read(state, BASE_KEY);
 const newId = (): string => Math.random().toString(36).slice(2);
+/** A state the page writes, with the markers of the entry it writes to and no others. */
+const marked = (state: unknown, on: unknown): unknown => {
+  if (state !== null && state !== undefined && typeof state !== 'object') return state;
+  const kept = MARKERS.filter((k) => read(on, k) !== undefined).map((k) => [k, read(on, k)]);
+  if (kept.length === 0 && !MARKERS.some((k) => read(state, k) !== undefined)) return state;
+  return { ...Object.fromEntries(Object.entries(state ?? {}).filter(([k]) => !MARKERS.includes(k))), ...Object.fromEntries(kept) };
+};
 
 export function createSteps(win: StepsWindow): Steps {
-  const stack: { close: () => void }[] = [];
+  const stack: { close: () => void; base: unknown; depth: number }[] = [];
   const { history, location } = win;
-  /** Steps let go by our own closes, waiting for one `go` (several closes in one tick go back once). */
-  let pending = 0;
+  const push = history.pushState.bind(history);
+  const replace = history.replaceState.bind(history);
+  let flushing = false;
   /** `popstate`s our own `go` will cause, and where the page was scrolled when it was called. */
   let ownPops = 0;
   let giveUp: ReturnType<typeof setTimeout> | undefined;
@@ -57,22 +67,25 @@ export function createSteps(win: StepsWindow): Steps {
   /** The page is on its way to another document. */
   let leaving = false;
   /** The entry the page is on, so a `popstate` knows the one it left. */
-  let here: { state: unknown; href: string };
+  let here: { state: unknown; href: string } = { state: null, href: '' };
   const look = (): void => void (here = { state: history.state, href: location.href });
   look();
 
-  const go = (n: number): void => {
+  /** How deep the open sheets go on the entry `state` is of: a step deeper than that is dead. */
+  const live = (state: unknown): number => Math.max(0, ...stack.filter((s) => s.base === baseOf(state)).map((s) => s.depth));
+  /** `sure`: there is an entry there (a step has its base under it). */
+  const go = (n: number, sure = true): void => {
     ownPops += 1;
     scrolled = { x: win.scrollX, y: win.scrollY };
     clearTimeout(giveUp);
-    giveUp = setTimeout(() => (ownPops = 0), POP_MS);
+    if (!sure) giveUp = setTimeout(() => (ownPops = 0), POP_MS);
     history.go(n);
   };
+  /** Off the dead steps, if the page is still on one: gone somewhere over it, or leaving, a step back would undo that. */
   const flush = (): void => {
-    const n = pending;
-    pending = 0;
-    // The page went somewhere over the step, or is leaving: a step back would undo that.
-    if (n > 0 && !leaving && depth(history.state) > 0) go(-n);
+    flushing = false;
+    const dead = depthOf(history.state) - live(history.state);
+    if (dead > 0 && !leaving) go(-dead);
   };
   /** The browser puts the page back where it was scrolled when the sheet opened: not where the sheet's action may have moved it. */
   const keepScroll = ({ x, y }: { x: number; y: number }): void => {
@@ -88,72 +101,76 @@ export function createSteps(win: StepsWindow): Steps {
     look();
     const own = ownPops > 0;
     if (own) ownPops -= 1;
-    const base = read(here.state, BASE_KEY);
-    const crossed = base !== undefined && base === read(left.state, BASE_KEY);
-    const [from, to] = [depth(left.state), depth(here.state)];
-    if (own || crossed) {
+    const [from, to] = [depthOf(left.state), depthOf(here.state)];
+    if (baseOf(here.state) !== undefined && baseOf(here.state) === baseOf(left.state)) {
+      // Only a step was crossed: the page shows what it showed.
       e.stopImmediatePropagation();
-      if (crossed && from > to && left.href !== here.href) history.replaceState(here.state, '', left.href);
-      if (own) {
-        keepScroll(scrolled);
-        if (to > stack.length) go(-1);
-        return;
+      if (from > to && left.href !== here.href) {
+        replace(here.state, '', left.href);
+        look();
       }
-      if (to < from) {
+      if (own) keepScroll(scrolled);
+      const dead = to - live(here.state);
+      if (to < from && !own) {
+        const closing = stack.filter((s) => s.base === baseOf(here.state) && s.depth > to);
         // Back. With no sheet to close, the press is still owed.
-        if (stack.length === 0) return go(-1);
-        while (stack.length > to) stack.pop()!.close();
-        return;
+        if (closing.length === 0) return dead > 0 ? go(-dead) : go(-1, false);
+        for (const s of closing) stack.splice(stack.indexOf(s), 1);
+        for (const s of closing.reverse()) s.close();
+      } else if (dead > 0) {
+        // Forward onto a dead step: on to the place over it, or back if there is none.
+        go(!own && read(here.state, UNDER_KEY) ? 1 : -dead);
       }
-      // Forward onto a dead step: on to the place over it, or back if there is none.
-      if (to > stack.length) go(read(here.state, UNDER_KEY) ? 1 : -1);
       return;
     }
     if (to === 0) {
       // A place opened over the sheets (a link followed): they close on it, and their steps stay behind.
       for (const s of stack.splice(0).reverse()) s.close();
-    } else if (stack.length === 0) {
+    } else if (live(here.state) < to) {
       // Back from a place onto a dead step: the page has drawn it (it hears this event); on to the base it doubles.
-      history.replaceState({ ...(here.state as object), [UNDER_KEY]: true }, '');
-      go(-1);
+      replace({ ...(here.state as object), [UNDER_KEY]: true }, '');
+      look();
+      go(live(here.state) - to);
     }
   };
 
   win.addEventListener('popstate', onPop, { capture: true });
-  // What the page writes into the entry it is on, read as it is written: by the next `popstate` it is another entry's.
-  for (const name of ['pushState', 'replaceState'] as const) {
-    const write = history[name].bind(history);
-    history[name] = (...args) => {
-      write(...args);
-      look();
-    };
-  }
-  win.addEventListener('beforeunload', () => {
+  // The page's own writes: read as they are made (by the next `popstate` it is another entry's), and a step stays a step, a new place a place.
+  history.pushState = (state, unused, url) => {
+    push(marked(state, null), unused, url);
+    look();
+  };
+  history.replaceState = (state, unused, url) => {
+    replace(marked(state, history.state), unused, url);
+    look();
+  };
+  const leave = (): void => {
     leaving = true;
     setTimeout(() => (leaving = false), POP_MS);
-  });
+  };
+  win.addEventListener('beforeunload', leave);
   win.addEventListener('pageshow', () => (leaving = false));
   // Safari fires no `beforeunload` on iOS; its Navigation API says it.
   (win as { navigation?: { addEventListener(type: 'navigate', fn: (e: { destination?: { sameDocument?: boolean } }) => void): void } }).navigation?.addEventListener('navigate', (e) => {
-    if (e.destination?.sameDocument !== false) return;
-    leaving = true;
-    setTimeout(() => (leaving = false), POP_MS);
+    if (e.destination?.sameDocument === false) leave();
   });
   // The page was loaded on a step (a reload with a sheet open): no sheet is open now.
-  if (depth(here!.state) > 0) go(-depth(here!.state));
+  flush();
 
   return {
     open(close) {
-      const step = { close };
+      if (baseOf(history.state) === undefined) replace({ ...(history.state as object | null), [BASE_KEY]: newId() }, '');
+      const state = history.state as object;
+      const step = { close, base: baseOf(state), depth: depthOf(state) + 1 };
       stack.push(step);
-      if (read(history.state, BASE_KEY) === undefined) history.replaceState({ ...(history.state as object | null), [BASE_KEY]: newId() }, '');
-      history.pushState({ ...(history.state as object), [STEP_KEY]: depth(history.state) + 1, [UNDER_KEY]: undefined }, '');
+      push({ ...state, [STEP_KEY]: step.depth, [UNDER_KEY]: undefined }, '');
+      look();
       return () => {
         const i = stack.indexOf(step);
         if (i < 0) return;
-        if (pending === 0) setTimeout(flush, LEAVE_MS);
-        pending += stack.length - i;
-        stack.splice(i);
+        stack.splice(i, 1);
+        if (!flushing) setTimeout(flush, LEAVE_MS);
+        flushing = true;
       };
     },
   };

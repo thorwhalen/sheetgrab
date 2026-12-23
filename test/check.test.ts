@@ -18,6 +18,7 @@ describe('grabbers drawn by hand', () => {
 
   it.each([
     ['a progress bar', `.bar { width: 100%; height: 4px; border-radius: 2px; margin: 0 auto; }`],
+    ['a bar beside a handler', `<button onClick={handleClose}>\n  <span className="h-1 w-10 rounded-full" />`],
     ['a dot', `.dot { width: 8px; height: 8px; border-radius: 50%; margin: 0 auto; }`],
     ['a rule that is not centred or named', `.tick { width: 30px; height: 4px; border-radius: 2px; }`],
     ['a wide centred line of utility classes', `"mx-auto h-1 w-full rounded-full"`],

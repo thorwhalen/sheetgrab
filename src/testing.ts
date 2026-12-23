@@ -53,15 +53,16 @@ export async function swipe<T = void>(page: PageLike, from: Point, to: Point, { 
     }
     await page.evaluate(
       ({ type, p }: { type: string; p: Point | null }) => {
-        const w = window as unknown as { __sheetTouch?: { on: Element; at: Point; free: boolean } };
-        if (type === 'touchstart') w.__sheetTouch = { on: document.elementFromPoint(p!.x, p!.y) ?? document.body, at: p!, free: false };
+        const w = window as unknown as { __sheetTouch?: { on: Element; from: Point; at: Point; pans: boolean } };
+        if (type === 'touchstart') w.__sheetTouch = { on: document.elementFromPoint(p!.x, p!.y) ?? document.body, from: p!, at: p!, pans: false };
         const t = w.__sheetTouch!;
         const e = new Event(type, { bubbles: true, cancelable: true });
         Object.defineProperty(e, 'touches', { value: p ? [{ clientX: p.x, clientY: p.y }] : [] });
         t.on.dispatchEvent(e);
-        // What the browser would do with a move nobody refused.
+        // What the browser would do with a move nobody refused. It too waits for the finger to have gone some way (10 px in iOS) before it pans.
         if (type === 'touchmove') {
-          if (!e.defaultPrevented) {
+          t.pans ||= !e.defaultPrevented && Math.hypot(p!.x - t.from.x, p!.y - t.from.y) >= 8;
+          if (!e.defaultPrevented && t.pans) {
             let el: Element | null = t.on;
             const dy = t.at.y - p!.y;
             for (; el && el !== document.documentElement; el = el.parentElement) {
