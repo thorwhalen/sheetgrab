@@ -119,7 +119,7 @@ describe('the gesture on a sheet', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("a control that turns the browser's gestures off keeps its drag (a drum pad being placed)", () => {
+  it("a control that turns the browser's gestures off keeps its drag (a map being panned)", () => {
     const real = window.getComputedStyle.bind(window);
     const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => (el === row ? ({ touchAction: 'none' } as CSSStyleDeclaration) : real(el)));
     expect(drag(row, { dy: 200 }).defaultPrevented).toBe(false);

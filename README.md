@@ -72,4 +72,6 @@ Keep one with a comment on its line or the line above: `grabber-ok: <why>`. In a
 
 `npm test` runs the unit tests; `npm --prefix e2e install && npm run e2e` runs the browser ones (Chromium's own touch input, WebKit, Firefox) over the built package.
 
+Contributions come in under the MIT licence, with a `Signed-off-by` line (the [Developer Certificate of Origin](https://developercertificate.org/)).
+
 MIT.
