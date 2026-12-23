@@ -143,4 +143,23 @@ describe('the gesture on a sheet', () => {
     lift(sheet);
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('closed another way while it slides, it is left where the host drew it', () => {
+    drag(sheet, { dy: 200 });
+    touch('touchend', null, sheet);
+    vi.advanceTimersByTime(50);
+    detach();
+    expect([sheet.style.transform, sheet.style.transition]).toEqual(['', '']);
+    vi.advanceTimersByTime(500);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps the host's own transform and transition: added to while dragged, back after", () => {
+    sheet.style.transform = 'translateX(-50px)';
+    sheet.style.transition = 'opacity 1s';
+    drag(sheet, { dy: 40 });
+    expect(sheet.style.transform).toBe('translateY(40px) translateX(-50px)');
+    lift(sheet);
+    expect([sheet.style.transform, sheet.style.transition]).toEqual(['translateX(-50px)', 'opacity 1s']);
+  });
 });

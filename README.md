@@ -18,7 +18,7 @@ The panel now does what a sheet looks like it does:
 
 - **A swipe down closes it**: from the grabber, or from its content when that is scrolled to its top. It follows the finger, closes past a quarter of its height (at most 120 px) or on a flick, and springs back otherwise. A long sheet still scrolls.
 - **The page behind stays still** and takes no input, on iOS Safari too, and is where it was when the sheet closes. (`showModal()` alone does not do this: the page is inert, but it scrolls.)
-- **The backdrop, Escape and Back close it.** Where the browser has no close request (Safari), Back is one history entry that a router never notices.
+- **The backdrop, Escape and Back close it.** Chromium on Android sends Back as a close request; elsewhere on a touch screen (Safari, Firefox) Back is one history entry that a router never notices.
 - **It stands on the on-screen keyboard** while a field in it is focused.
 - **Reduced motion** skips the slides.
 
@@ -38,7 +38,7 @@ A panel that turns into a side column or a centred box on a wide window stops be
 
 | Option | Default | |
 |---|---|---|
-| `onClose(reason)` | | `swipe`, `grabber`, `backdrop`, `escape` or `back`. Hide the panel and `detach()`. |
+| `onClose(reason)` | | `swipe`, `grabber`, `backdrop`, `escape` or `back`. Hide the panel and `detach()`; scroll the page after that, not before. After a `swipe` the sheet has already slid away: skip an exit animation of your own. |
 | `enabled()` | reaches the bottom, nearly full width | whether the panel is a sheet now |
 | `backdrop` | the dialog's own | the element drawn behind the panel |
 | `grabberLabel` | `Close` | the grabber is a button with this name; `''` makes it a bare handle, for a sheet with its own close button |
@@ -48,6 +48,8 @@ A panel that turns into a side column or a centred box on a wide window stops be
 Place the grabber yourself with an empty `<div data-sheet-grabber></div>` in the panel (in React, render it and call `attachSheet` from a ref). Style it with `--sheetgrab-color`, `--sheetgrab-opacity` and `--sheetgrab-height`. A control with a vertical drag of its own keeps it if it is a slider, has `touch-action: none`, or carries `data-own-drag`.
 
 The parts are exported too: `attachSwipe` (the gesture alone) and `lockPage`.
+
+On iOS before 26.2 nothing tells the package that `location.href = …` has begun, so an action that leaves the page that way should do it without closing the sheet first.
 
 ## Check your sheets
 
@@ -66,7 +68,7 @@ And fail a build on a grabber drawn by hand, where nothing says that a swipe wor
 npx sheetgrab check src
 ```
 
-Keep one with a comment on its line or the line above: `grabber-ok: <why>`. In a unit test, `drawnGrabbers(source)` from `sheetgrab/check` does the same on a string.
+Keep one with a comment on its line or the line above: `grabber-ok: <why>`. In a unit test, `drawnGrabbers(source)` from `sheetgrab/check` does the same on a string. It reads text, so it misses a bar whose classes are split over several strings, whose rule holds other rules, or that only its parent's stylesheet centres.
 
 ## Development
 

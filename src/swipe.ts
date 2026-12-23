@@ -45,6 +45,9 @@ export interface SwipeOptions {
   tuning?: Partial<SwipeTuning>;
 }
 
+/** How long a host may take to hide a sheet that has slid away before it is put back in place. */
+const HIDE_MS = 100;
+
 /** Controls a vertical drag belongs to. */
 export const OWN_DRAG = 'input[type="range"], [role="slider"], textarea, [data-own-drag]';
 const TEXT_FIELD = 'input, textarea, [contenteditable]:not([contenteditable="false"])';
@@ -61,11 +64,16 @@ export const pinchZoomed = (): boolean => (globalThis.visualViewport?.scale ?? 1
 
 export const prefersLessMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** Whether something between `from` and the sheet takes the drag: scrolled down, being typed in, or with a drag of its own. */
-function dragTaken(from: Element | null, sheet: Element): boolean {
+/** Whether a drag that starts here belongs to the control under it: a slider, or the field being typed in (its caret, its selection). */
+export function ownsDrag(from: Element | null): boolean {
   if (from?.closest?.(OWN_DRAG)) return true;
   const field = from?.closest?.(TEXT_FIELD);
-  if (field && field === from!.ownerDocument.activeElement) return true;
+  return !!field && field === from!.ownerDocument.activeElement;
+}
+
+/** Whether something between `from` and the sheet takes the drag: scrolled down, or with a drag of its own. */
+function dragTaken(from: Element | null, sheet: Element): boolean {
+  if (ownsDrag(from)) return true;
   for (let el = from; el; el = el.parentElement) {
     if (el.scrollTop > 0 || getComputedStyle(el).touchAction === 'none') return true;
     if (el === sheet) return false;
@@ -80,10 +88,32 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   let dragging = false;
   let recent: { t: number; y: number }[] = [];
   let sliding: ReturnType<typeof setTimeout> | undefined;
+  let tidying: ReturnType<typeof setTimeout> | undefined;
+  /** The host's own inline values, and the transform it draws the sheet with, while a drag has replaced them. */
+  let was: { transform: string; transition: string; drawn: string } | null = null;
 
-  const place = (dy: number | null, ms = 0): void => {
-    sheet.style.transition = ms > 0 ? `transform ${ms}ms ease-out` : '';
-    sheet.style.transform = dy === null ? '' : `translateY(${dy}px)`;
+  const place = (dy: number, ms = 0): void => {
+    clearTimeout(tidying);
+    if (!was) {
+      const { transform } = getComputedStyle(sheet);
+      was = { transform: sheet.style.transform, transition: sheet.style.transition, drawn: transform && transform !== 'none' ? ` ${transform}` : '' };
+    }
+    sheet.style.transition = ms > 0 ? `transform ${ms}ms ease-out` : 'none';
+    sheet.style.transform = `translateY(${dy}px)${was.drawn}`;
+  };
+  /** Put the host's own values back, after `ms`. */
+  const restore = (ms = 0): void => {
+    clearTimeout(tidying);
+    if (!was) return;
+    const { transform, transition } = was;
+    sheet.style.transform = transform;
+    if (ms > 0) sheet.style.transition = `transform ${ms}ms ease-out`;
+    const done = (): void => {
+      sheet.style.transition = transition;
+      was = null;
+    };
+    if (ms > 0) tidying = setTimeout(done, ms);
+    else done();
   };
   const forget = (): void => {
     start = null;
@@ -91,7 +121,7 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
     recent = [];
   };
   const springBack = (): void => {
-    if (dragging) place(null, reducedMotion() ? 0 : T.slideMs);
+    if (dragging) restore(reducedMotion() ? 0 : T.slideMs);
   };
 
   const begin = (x: number, y: number, t: number): void => {
@@ -131,14 +161,14 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
     forget();
     if (reducedMotion()) {
       onClose();
-      return place(null);
+      return restore();
     }
     place(height, T.slideMs);
     sliding = setTimeout(() => {
       sliding = undefined;
       onClose();
-      // Still there (the host kept it open): never left off the screen.
-      place(null);
+      // Still attached: the host kept it open, or hides it a render later. Never left off the screen, nor flashed back.
+      if (was) tidying = setTimeout(restore, HIDE_MS);
     }, T.slideMs);
   };
   const cancel = (): void => {
@@ -159,7 +189,9 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   };
   const onMove = (e: TouchEvent): void => {
     const p = e.touches[0];
-    if (p && move(p.clientX, p.clientY, e.timeStamp, e.cancelable) && e.cancelable) e.preventDefault();
+    // A scroll the browser has begun has nothing to move in a sheet at its top that does not bounce: the drag is still the sheet's.
+    const free = e.cancelable || getComputedStyle(sheet).overscrollBehaviorY === 'none';
+    if (p && move(p.clientX, p.clientY, e.timeStamp, free) && e.cancelable) e.preventDefault();
   };
   const onEnd = (e: TouchEvent): void => end(e.timeStamp);
 
@@ -199,6 +231,7 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   grabber?.addEventListener('click', onClick, { capture: true });
   return () => {
     clearTimeout(sliding);
+    restore();
     sheet.removeEventListener('touchstart', onStart);
     sheet.removeEventListener('touchmove', onMove);
     sheet.removeEventListener('touchend', onEnd);

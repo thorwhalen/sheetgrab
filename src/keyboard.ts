@@ -7,29 +7,49 @@
 /** Less than this is a browser bar coming and going, not a keyboard (CSS px). */
 const KEYBOARD_MIN_PX = 100;
 
-/** Keep `panel` above the keyboard. Returns the release. */
-export function standOnKeyboard(panel: HTMLElement, enabled: () => boolean): () => void {
+export interface Keyboard {
+  /** Whether the sheet stands on a keyboard now, so its box is not where its host put it. */
+  up(): boolean;
+  release(): void;
+}
+
+/** Keep `panel` above the keyboard. `down` is called when the keyboard has gone. */
+export function standOnKeyboard(panel: HTMLElement, enabled: () => boolean, down: () => void = () => undefined): Keyboard {
   const view = globalThis.visualViewport;
-  if (!view) return () => undefined;
+  if (!view) return { up: () => false, release: () => undefined };
   const { marginBottom, maxHeight } = panel.style;
-  let up = false;
-  const put = (margin: string, height: string): void => {
-    panel.style.marginBottom = margin;
-    panel.style.maxHeight = height;
+  /** The host's own margin and the one it has now, in px, while the keyboard is up. */
+  let up: { base: number; margin: number } | null = null;
+  const putBack = (): void => {
+    up = null;
+    panel.style.marginBottom = marginBottom;
+    panel.style.maxHeight = maxHeight;
   };
   const fit = (): void => {
-    const covered = document.documentElement.clientHeight - view.height - view.offsetTop;
-    const now = enabled() && Math.abs(view.scale - 1) < 0.01 && covered >= KEYBOARD_MIN_PX;
-    if (now) put(`${Math.round(covered)}px`, `${Math.round(view.height)}px`);
-    else if (up) put(marginBottom, maxHeight);
-    up = now;
+    // The keyboard is told by the height it takes, whatever of the page iOS has panned to; how far the sheet is lifted, by the sheet's own edge.
+    const shown = enabled() && Math.abs(view.scale - 1) < 0.01 && document.documentElement.clientHeight - view.height >= KEYBOARD_MIN_PX;
+    if (!shown) {
+      if (!up) return;
+      putBack();
+      return down();
+    }
+    // A finger has the sheet: its edge is not where it rests.
+    if (panel.style.transform.startsWith('translateY')) return;
+    const base = up?.base ?? (parseFloat(getComputedStyle(panel).marginBottom) || 0);
+    const rests = panel.getBoundingClientRect().bottom + (up ? up.margin - base : 0);
+    up = { base, margin: base + Math.max(0, Math.round(rests - view.offsetTop - view.height)) };
+    panel.style.marginBottom = `${up.margin}px`;
+    panel.style.maxHeight = `${Math.round(view.height)}px`;
   };
   view.addEventListener('resize', fit);
   view.addEventListener('scroll', fit);
   fit();
-  return () => {
-    view.removeEventListener('resize', fit);
-    view.removeEventListener('scroll', fit);
-    if (up) put(marginBottom, maxHeight);
+  return {
+    up: () => up !== null,
+    release() {
+      view.removeEventListener('resize', fit);
+      view.removeEventListener('scroll', fit);
+      if (up) putBack();
+    },
   };
 }

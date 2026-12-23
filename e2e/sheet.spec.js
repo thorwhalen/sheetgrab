@@ -91,11 +91,27 @@ test('a panel that becomes a side column is no sheet: no grabber', async ({ page
   await expect.poll(shown).toBe('none');
 });
 
+test('a tap that wanders a pixel is still a tap', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'needs a real finger');
+  await page.goto(URL);
+  await click(page, '[data-open=menu]');
+  const { top } = await box(page, '#menu');
+  await swipe(page, { x: 195, y: top + 10 }, { x: 196, y: top + 12 }, { steps: 2 });
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => window.reasons)).toEqual(['grabber']);
+});
+
+test('a dialog its page closes without a word leaves the page free', async ({ page }) => {
+  await page.goto(URL);
+  await click(page, '[data-open=menu]');
+  await page.evaluate(() => document.getElementById('menu').close());
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => [document.querySelectorAll('[data-sheet], [data-sheet-grabber]').length, document.documentElement.style.overflow + document.body.style.overflow + document.documentElement.style.touchAction])).toEqual([0, '']);
+});
+
 test.describe('Back, where the browser sends no close request', () => {
-  // Chromium has had CloseWatcher since 120, and calls a window's own listeners in the order they were added, capture or not.
-  test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one');
+  test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one (checkSheet tries it)');
   const visit = async (page) => {
-    await page.addInitScript(() => delete window.CloseWatcher);
     await page.goto(URL);
     await page.evaluate(() => history.pushState(null, '', '?view=list'));
   };

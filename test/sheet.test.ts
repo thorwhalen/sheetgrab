@@ -52,14 +52,50 @@ describe('attachSheet', () => {
     expect(document.body.style.overflow).toBe('');
   });
 
-  it('uses the place a host gives the grabber, and a bare handle when it has a close button of its own', () => {
-    panel.innerHTML = `<div ${GRABBER_ATTR}></div><button>Close</button>`;
-    const s = attach({ grabberLabel: '' });
-    expect(s.grabber).toBe(panel.firstElementChild);
-    expect(s.grabber.getAttribute('aria-hidden')).toBe('true');
-    expect(panel.querySelectorAll(`[${GRABBER_ATTR}]`)).toHaveLength(1);
+  it('uses the place a host gives the grabber, with a real button in it, and leaves the place as it was', () => {
+    panel.innerHTML = `<h2>Title</h2><div ${GRABBER_ATTR}></div>`;
+    const before = panel.innerHTML;
+    const s = attach();
+    expect(s.grabber.parentElement).toBe(panel.lastElementChild);
+    expect([s.grabber.tagName, s.grabber.getAttribute('aria-label')]).toEqual(['BUTTON', 'Close']);
     s.detach();
-    expect(panel.firstElementChild!.childElementCount).toBe(0);
+    expect(panel.innerHTML.replace(' style=""', '')).toBe(before);
+    const bare = attach({ grabberLabel: '' });
+    expect([bare.grabber.tagName, bare.grabber.getAttribute('aria-hidden')]).toEqual(['DIV', 'true']);
+    bare.detach();
+  });
+
+  it('a backdrop that holds the panel stays live, and a press on the panel is not one on it', () => {
+    document.body.innerHTML = '<main></main><div id="scrim"><i></i><section id="p"><h2>Title</h2></section></div>';
+    panel = document.getElementById('p')!;
+    const s = attach();
+    expect([...document.querySelectorAll('[inert]')].map((e) => e.tagName)).toEqual(['MAIN']);
+    panel.querySelector('h2')!.click();
+    expect(onClose).not.toHaveBeenCalled();
+    document.getElementById('scrim')!.click();
+    expect(onClose).toHaveBeenCalledWith('backdrop');
+    s.detach();
+  });
+
+  it('a backdrop inside a wrapper can be pressed', () => {
+    document.body.innerHTML = '<main></main><div id="w"><p></p><div id="scrim"></div></div><section id="p"></section>';
+    panel = document.getElementById('p')!;
+    const s = attach();
+    expect([...document.querySelectorAll('[inert]')].map((e) => e.tagName)).toEqual(['MAIN', 'P']);
+    s.detach();
+  });
+
+  it('a second sheet beside the first is live, the first is not, and the page stays quiet until both close', () => {
+    const other = document.body.appendChild(document.createElement('section'));
+    const main = document.querySelector('main')!;
+    const a = attach();
+    expect(other.inert ?? other.hasAttribute('inert')).toBeTruthy();
+    const b = attachSheet(other, { onClose, enabled: () => true });
+    expect([main, panel, other].map((e) => e.hasAttribute('inert'))).toEqual([true, true, false]);
+    a.detach();
+    expect([main, other].map((e) => e.hasAttribute('inert'))).toEqual([true, false]);
+    b.detach();
+    expect(document.querySelectorAll('[inert]')).toHaveLength(0);
   });
 
   it('a panel that is not a sheet now shows no grabber', () => {
@@ -70,5 +106,79 @@ describe('attachSheet', () => {
     window.dispatchEvent(new Event('resize'));
     expect(s.grabber.style.display).toBe('flex');
     s.detach();
+  });
+});
+
+describe('the page held still', () => {
+  let panel: HTMLElement;
+  let detach: () => void;
+  beforeEach(() => {
+    document.body.innerHTML = '<main></main><section id="p"><button>row</button><input><div id="x" style="overflow-x: auto"><b>wide</b></div></section>';
+    panel = document.getElementById('p')!;
+    const wide = document.getElementById('x')!;
+    Object.defineProperties(wide, { scrollWidth: { value: 900 }, clientWidth: { value: 300 } });
+    // Not a sheet, so that only the lock answers.
+    detach = attachSheet(panel, { onClose: () => undefined, enabled: () => false }).detach;
+  });
+  afterEach(() => detach());
+  /** One finger through these points; whether each move was refused. */
+  const finger = (on: Element, points: [number, number][], { down = true } = {}): boolean[] => {
+    const send = (type: string, p?: [number, number]): boolean => {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, 'touches', { value: p ? [{ clientX: p[0], clientY: p[1] }] : [] });
+      on.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    if (down) send('touchstart', points[0]);
+    const refused = points.slice(1).map((p) => send('touchmove', p));
+    send('touchend');
+    return refused;
+  };
+  const row = () => panel.querySelector('button')!;
+
+  it("a tap's wander is never refused: in iOS Safari that would lose the tap", () => {
+    expect(finger(row(), [[100, 100], [100, 101], [102, 103], [100, 105]])).toEqual([false, false, false, false].slice(1));
+  });
+  it('a drag nothing can take is refused once it has a direction', () => {
+    expect(finger(row(), [[100, 100], [100, 102], [100, 110], [100, 160]])).toEqual([false, true, true]);
+  });
+  it('a sideways scroller scrolls, whatever its first pixel', () => {
+    expect(finger(document.querySelector('b')!, [[100, 100], [100, 101], [90, 101], [40, 102]])).toEqual([false, false, false]);
+  });
+  it('the field being typed in keeps its caret and its selection', () => {
+    const field = panel.querySelector('input')!;
+    expect(finger(field, [[100, 100], [100, 140]])).toEqual([true]);
+    field.focus();
+    expect(finger(field, [[100, 100], [100, 140]])).toEqual([false]);
+  });
+  it('a finger already down when the sheet opened cannot scroll the page', () => {
+    expect(finger(row(), [[0, 0], [100, 100], [100, 140]], { down: false })).toEqual([false, true]);
+  });
+});
+
+describe('the on-screen keyboard', () => {
+  it('lifts the sheet by what lies under it, keeps it a sheet meanwhile, and puts it back', () => {
+    const view = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 });
+    vi.stubGlobal('visualViewport', view);
+    Object.defineProperty(document.documentElement, 'clientHeight', { value: 800, configurable: true });
+    Object.defineProperty(document.documentElement, 'clientWidth', { value: 390, configurable: true });
+    document.body.innerHTML = '<section></section>';
+    const panel = document.querySelector('section')!;
+    panel.getBoundingClientRect = () => ({ width: 390, height: 300, left: 0, right: 390, top: 0, bottom: 800 - (parseFloat(panel.style.marginBottom) || 0) }) as DOMRect;
+    const s = attachSheet(panel, { onClose: () => undefined });
+    const turn = (o: object) => {
+      Object.assign(view, o);
+      view.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new Event('resize'));
+    };
+    turn({ height: 466 });
+    expect([panel.style.marginBottom, panel.style.maxHeight, s.grabber.style.display]).toEqual(['334px', '466px', 'flex']);
+    // iOS pans the page under the keyboard: less to lift, still a keyboard.
+    turn({ offsetTop: 250 });
+    expect([panel.style.marginBottom, s.grabber.style.display]).toEqual(['84px', 'flex']);
+    turn({ height: 800, offsetTop: 0 });
+    expect([panel.style.marginBottom, panel.style.maxHeight, s.grabber.style.display]).toEqual(['', '', 'flex']);
+    s.detach();
+    vi.unstubAllGlobals();
   });
 });

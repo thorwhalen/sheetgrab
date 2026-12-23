@@ -30,6 +30,8 @@ export interface SheetCheck {
   open(): Promise<void>;
   /** Check Back. Default true. */
   back?: boolean;
+  /** The page behind takes no input while it is open. Default true; false for a panel the page is used beside. */
+  inert?: boolean;
   /** Milliseconds to let a slide or a close finish. */
   settleMs?: number;
 }
@@ -97,13 +99,13 @@ const look = (page: PageLike, sheet: string): Promise<Seen> =>
   page.evaluate((sel: string) => {
     const el = document.querySelector(sel);
     const r = el?.getBoundingClientRect();
-    const g = el?.querySelector('[data-sheet-grabber]')?.getBoundingClientRect();
+    const g = [...(el?.querySelectorAll('[data-sheet-grabber]') ?? [])].map((h) => h.getBoundingClientRect()).find((b) => b.height > 0);
     const shown = !!r && r.width > 0 && r.top < innerHeight - 1;
-    return { open: shown, top: Math.round(r?.top ?? 0), height: Math.round(r?.height ?? 0), scrollY: Math.round(scrollY), grabber: g && g.height > 0 ? { x: g.x + g.width / 2, y: g.y + g.height / 2 } : null };
+    return { open: shown, top: Math.round(r?.top ?? 0), height: Math.round(r?.height ?? 0), scrollY: Math.round(scrollY), grabber: g ? { x: g.x + g.width / 2, y: g.y + g.height / 2 } : null };
   }, sheet);
 
 /** Every way in which a sheet does not do what a sheet does; empty when it does. */
-export async function checkSheet(page: PageLike, { sheet, open, back = true, settleMs = 450 }: SheetCheck): Promise<string[]> {
+export async function checkSheet(page: PageLike, { sheet, open, back = true, inert = true, settleMs = 450 }: SheetCheck): Promise<string[]> {
   const faults: string[] = [];
   const see = (): Promise<Seen> => look(page, sheet);
   const settle = (): Promise<void> => page.waitForTimeout(settleMs);
@@ -167,16 +169,60 @@ export async function checkSheet(page: PageLike, { sheet, open, back = true, set
     await closed('a tap on the backdrop');
   }
   if ((s = await reopen())) {
+    // A long sheet scrolls, and takes the page nowhere at its end.
+    const scroll = (): Promise<number> => page.evaluate((sel: string) => Math.max(0, ...[document.querySelector(sel)!, ...document.querySelectorAll(`${sel} *`)].map((el) => el.scrollTop)), sheet);
+    const long = await page.evaluate((sel: string) => {
+      const el = document.querySelector(sel)!;
+      return el.scrollHeight > el.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(el).overflowY);
+    }, sheet);
+    const y = s.top + s.height * 0.8;
+    await swipe(page, { x: x || 195, y }, { x: x || 195, y: y - Math.min(200, s.height * 0.6) });
+    await settle();
+    if (long && (await scroll()) === 0) faults.push('it is longer than it shows, and does not scroll');
+    await still('a swipe up on it');
+  }
+  if (inert && (s = await reopen())) {
+    const strays = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Tab');
+      const stray = await page.evaluate((sel: string) => {
+        const [on, el] = [document.activeElement, document.querySelector(sel)];
+        return on && el && on !== document.body && on !== document.documentElement && !el.contains(on) ? on.outerHTML.slice(0, 80) : null;
+      }, sheet);
+      if (stray) strays.add(stray);
+    }
+    for (const stray of strays) faults.push(`the page behind takes the keyboard: ${stray}`);
+  }
+  if ((s = await reopen())) {
     await page.keyboard.press('Escape');
     await closed('Escape');
   }
-  // Chromium sends Back to a sheet as a close request only on Android, so here it is tried where it is a history entry.
-  const watches = await page.evaluate(() => 'CloseWatcher' in window);
-  if (back && !watches && (s = await reopen())) {
-    const href = await page.evaluate(() => location.href);
-    await page.evaluate(() => history.back());
-    await closed('Back');
-    if ((await page.evaluate(() => location.href)) !== href) faults.push('Back left the page');
+  if (back && (s = await reopen())) {
+    const chromium = await page.evaluate(() => /Chrom(e|ium)\//.test(navigator.userAgent));
+    if (chromium) {
+      // Android's Back is a close request. A computer has no such key, but Escape sends the same request once no key handler hears it.
+      await page.evaluate(() => window.addEventListener('keydown', (e) => e.stopImmediatePropagation(), { capture: true, once: true }));
+      await page.keyboard.press('Escape');
+      await closed('Back');
+    } else {
+      const href = await page.evaluate(() => location.href);
+      try {
+        await page.evaluate(() => history.back());
+        await closed('Back');
+        if ((await page.evaluate(() => location.href)) !== href) faults.push('Back left the page');
+      } catch {
+        // The document is gone, and the sheet with it: nothing more to try.
+        return [...faults, 'Back left the page'];
+      }
+    }
+  }
+  // Closed, the page is the person's again.
+  if (!(await see()).open) {
+    base = (await see()).scrollY;
+    const x = 195;
+    await swipe(page, { x, y: 400 }, { x, y: 250 });
+    await settle();
+    if ((await see()).scrollY <= base) faults.push('closed, it still holds the page: it does not scroll');
   }
   return faults;
 }

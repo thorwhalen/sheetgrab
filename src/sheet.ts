@@ -9,15 +9,15 @@
  * - The backdrop, Escape and Back close it (`./back` where the browser has no close request).
  * - It stands on the on-screen keyboard (`./keyboard`).
  */
-import { createSteps, type Steps } from './back.js';
-import { standOnKeyboard } from './keyboard.js';
+import { createSteps, STEP_KEY, type Steps } from './back.js';
+import { standOnKeyboard, type Keyboard } from './keyboard.js';
 import { lockPage } from './lock.js';
 import { attachSwipe, outside, type SwipeTuning } from './swipe.js';
 
 export type CloseReason = 'swipe' | 'grabber' | 'backdrop' | 'escape' | 'back';
 
 export interface SheetOptions {
-  /** Close the sheet: hide or remove it, and call `detach`. */
+  /** Close the sheet: hide or remove it, and call `detach` (before scrolling the page, which is put back where it was held). After a `swipe` it has already slid away. */
   onClose(reason: CloseReason): void;
   /**
    * Whether the panel is a sheet now, from the bottom edge: what shows the grabber and lets a swipe
@@ -62,14 +62,14 @@ export function isBottomSheet(panel: Element): boolean {
 }
 
 function drawGrabber(panel: HTMLElement, label: string): { el: HTMLElement; undo(): void } {
-  const own = panel.querySelector<HTMLElement>(`[${GRABBER_ATTR}]`);
-  const el = own ?? document.createElement(label ? 'button' : 'div');
+  const place = panel.querySelector<HTMLElement>(`[${GRABBER_ATTR}]`);
+  const el = document.createElement(label ? 'button' : 'div');
   el.setAttribute(GRABBER_ATTR, '');
   if (el instanceof HTMLButtonElement) {
     el.type = 'button';
-    el.setAttribute('aria-label', label || 'Close');
+    el.setAttribute('aria-label', label);
   } else el.setAttribute('aria-hidden', 'true');
-  // Inline, so there is no stylesheet to forget; a host restyles it through the two custom properties.
+  // Inline, so there is no stylesheet to forget; a host restyles it through the custom properties.
   Object.assign(el.style, {
     display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none', position: 'sticky', top: '0', zIndex: '1', boxSizing: 'border-box',
     width: '100%', height: 'var(--sheetgrab-height, 24px)', minHeight: '0', margin: '0', padding: '0', border: '0', borderRadius: 'inherit', background: 'inherit', color: 'inherit',
@@ -77,32 +77,70 @@ function drawGrabber(panel: HTMLElement, label: string): { el: HTMLElement; undo
   });
   const bar = document.createElement('span');
   Object.assign(bar.style, { display: 'block', width: '36px', height: '4px', borderRadius: '2px', background: 'var(--sheetgrab-color, currentColor)', opacity: 'var(--sheetgrab-opacity, 0.45)', pointerEvents: 'none' });
-  el.replaceChildren(bar);
-  if (!own) panel.prepend(el);
-  return { el, undo: () => (own ? own.replaceChildren() : el.remove()) };
-}
-
-/** Make everything beside `panel`, up to the body, inert (not `keep`, nor what is inert already). */
-function inertBeside(panel: Element, keep: readonly (Element | null | undefined)[]): () => void {
-  const made: Element[] = [];
-  for (let el: Element = panel; el.parentElement && el !== document.body; el = el.parentElement) {
-    for (const other of el.parentElement.children) {
-      if (other === el || keep.includes(other) || other.hasAttribute('inert') || /^(SCRIPT|STYLE|LINK)$/.test(other.tagName)) continue;
-      other.setAttribute('inert', '');
-      made.push(other);
-    }
+  el.append(bar);
+  if (!place) {
+    panel.prepend(el);
+    return { el, undo: () => el.remove() };
   }
-  return () => made.forEach((el) => el.removeAttribute('inert'));
+  // The host's place holds it without a box of its own, so it sticks to the panel's top as it does anywhere else.
+  const { display } = place.style;
+  place.style.display = 'contents';
+  place.append(el);
+  return {
+    el,
+    undo() {
+      el.remove();
+      place.style.display = display;
+    },
+  };
 }
 
-const open: HTMLElement[] = [];
+interface Open {
+  panel: HTMLElement;
+  backdrop: HTMLElement | null;
+  inert: boolean;
+}
+/** The open sheets, the top one last. */
+const open: Open[] = [];
+let quieted: Element[] = [];
+
+/** Make inert everything but the open sheets from the topmost that asks for it up, and their backdrops. */
+function quiet(): void {
+  for (const el of quieted.splice(0)) el.removeAttribute('inert');
+  const first = open.map((o) => o.inert).lastIndexOf(true);
+  if (first < 0) return;
+  const live = open.slice(first).flatMap((o) => (o.backdrop ? [o.panel, o.backdrop] : [o.panel]));
+  const walk = (parent: Element): void => {
+    for (const el of parent.children) {
+      if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) continue;
+      if (live.some((l) => el.contains(l))) walk(el);
+      else {
+        el.setAttribute('inert', '');
+        quieted.push(el);
+      }
+    }
+  };
+  walk(document.body);
+}
+
 let steps: Steps | null = null;
 interface Watcher {
-  onclose: (() => void) | null;
+  onclose: ((e: Event) => void) | null;
   destroy(): void;
 }
 const watcherClass = (): (new () => Watcher) | undefined => (globalThis as { CloseWatcher?: new () => Watcher }).CloseWatcher;
+/** Chromium sends Android's Back as a close request. Having `CloseWatcher` does not tell: Safari has it, and its Back is only a step in the history. */
+const chromium = (): boolean => /Chrom(e|ium)\//.test(navigator.userAgent);
 const coarse = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const history = (): Steps => (steps ??= createSteps(window as unknown as Parameters<typeof createSteps>[0]));
+
+// The page was loaded again with a sheet open: step off the entry it held, or the first Back would do nothing.
+if (typeof window !== 'undefined' && !chromium() && STEP_KEY in Object(window.history.state)) history();
+
+/** When Escape was last pressed: what tells its close request from Back's. */
+let escaped = -Infinity;
+const ESCAPE_MS = 100;
+const requested = (e: { timeStamp: number }): CloseReason => (e.timeStamp - escaped < ESCAPE_MS ? 'escape' : 'back');
 
 /** Give an open panel a sheet's behaviour. Call `detach` when it closes, however it closes. */
 export function attachSheet(panel: HTMLElement, options: SheetOptions): AttachedSheet {
@@ -113,18 +151,21 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
     target.addEventListener(type, fn as EventListener, opts);
     undo.push(() => target.removeEventListener(type, fn as EventListener, opts));
   };
-  const top = (): boolean => open[open.length - 1] === panel;
+  const top = (): boolean => open[open.length - 1]?.panel === panel;
   let attached = true;
   const close = (reason: CloseReason): void => {
     if (attached) onClose(reason);
   };
 
-  open.push(panel);
+  const entry: Open = { panel, backdrop, inert: options.inert ?? !modal };
+  open.push(entry);
   panel.setAttribute(SHEET_ATTR, '');
   const overscroll = panel.style.overscrollBehavior;
-  panel.style.overscrollBehavior = 'contain';
+  // `none`, not `contain`: a sheet at its top that bounced would take the pull that closes it.
+  panel.style.overscrollBehavior = 'none';
   undo.push(() => {
-    open.splice(open.lastIndexOf(panel), 1);
+    open.splice(open.indexOf(entry), 1);
+    quiet();
     panel.removeAttribute(SHEET_ATTR);
     panel.style.overscrollBehavior = overscroll;
   });
@@ -132,7 +173,9 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
   const grabber = drawGrabber(panel, grabberLabel);
   undo.push(grabber.undo);
   let sheet = enabled();
+  let keyboard: Keyboard | null = null;
   const measure = (): void => {
+    if (keyboard?.up()) return;
     sheet = enabled();
     grabber.el.style.display = sheet ? 'flex' : 'none';
   };
@@ -142,10 +185,12 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
   if (grabber.el instanceof HTMLButtonElement) on(grabber.el, 'click', () => close('grabber'));
 
   if (lock) undo.push(lockPage(panel));
-  if (options.inert ?? !modal) undo.push(inertBeside(panel, [backdrop]));
-  undo.push(standOnKeyboard(panel, () => sheet));
+  quiet();
+  keyboard = standOnKeyboard(panel, () => sheet, measure);
+  undo.push(keyboard.release);
 
-  if (backdrop) on(backdrop, 'click', () => close('backdrop'));
+  // A backdrop may hold the panel: a press on the panel is not one on it.
+  if (backdrop) on(backdrop, 'click', (e) => void (panel.contains(e.target as Node) || close('backdrop')));
   else if (panel instanceof HTMLDialogElement) {
     // The dialog's own backdrop: a press that begins and ends outside its box. (A drag that selects text and ends out there also clicks the dialog.)
     let began = true;
@@ -155,13 +200,17 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
     });
   }
 
-  // A modal dialog's own close request: Escape, and Back where the browser sends it one.
-  if (panel instanceof HTMLDialogElement)
+  on<KeyboardEvent>(window, 'keydown', (e) => void (e.key === 'Escape' && (escaped = e.timeStamp)), { capture: true });
+  if (panel instanceof HTMLDialogElement) {
+    // A modal dialog's own close request: Escape, and Back where the browser sends it one.
     on(panel, 'cancel', (e) => {
       if (e.target !== panel) return;
       e.preventDefault();
-      close('escape');
+      close(requested(e));
     });
+    // Closed some other way (`<form method="dialog">`, `dialog.close()`): the page is not left held.
+    on(panel, 'close', (e) => void (e.target === panel && !panel.open && detach()));
+  }
   if (escape && !modal)
     on<KeyboardEvent>(document, 'keydown', (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented || !top()) return;
@@ -170,25 +219,22 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
     });
   if (back) {
     const Watcher = watcherClass();
-    if (Watcher && !modal) {
+    if (!chromium()) {
+      if (coarse()) undo.push(history().open(() => close('back')));
+    } else if (Watcher && !modal) {
       const watcher = new Watcher();
-      watcher.onclose = () => close('back');
+      watcher.onclose = (e) => close(requested(e));
       undo.push(() => {
         watcher.onclose = null;
         watcher.destroy();
       });
-    } else if (!Watcher && coarse()) {
-      steps ??= createSteps(window as unknown as Parameters<typeof createSteps>[0]);
-      undo.push(steps.open(() => close('back')));
     }
   }
 
-  return {
-    grabber: grabber.el,
-    detach() {
-      if (!attached) return;
-      attached = false;
-      for (const f of undo.splice(0).reverse()) f();
-    },
-  };
+  function detach(): void {
+    if (!attached) return;
+    attached = false;
+    for (const f of undo.splice(0).reverse()) f();
+  }
+  return { grabber: grabber.el, detach };
 }
