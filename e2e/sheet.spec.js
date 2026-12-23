@@ -1,0 +1,141 @@
+import { test, expect } from '@playwright/test';
+import { checkSheet, swipe } from '../dist/testing.js';
+
+const URL = '/e2e/fixture.html';
+const click = (page, sel) => page.evaluate((s) => document.querySelector(s).click(), sel);
+const box = (page, sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: r.height }; }, sel);
+const isOpen = (page, id) => page.evaluate((i) => { const e = document.getElementById(i); return e instanceof HTMLDialogElement ? e.open : !e.hidden; }, id);
+
+for (const id of ['menu', 'long', 'panel']) {
+  test(`${id}: everything a sheet does`, async ({ page }) => {
+    await page.goto(URL);
+    expect(await checkSheet(page, { sheet: `#${id}`, open: () => click(page, `[data-open=${id}]`) })).toEqual([]);
+  });
+}
+
+test('the check sees a sheet that only looks like one', async ({ page }) => {
+  await page.goto(URL);
+  const faults = await checkSheet(page, { sheet: '#menu', open: () => page.evaluate(() => document.getElementById('menu').open || document.getElementById('menu').showModal()) });
+  expect(faults.join('\n')).toMatch(/no grabber/);
+  expect(faults.join('\n')).toMatch(/the page behind moved/);
+  expect(faults.join('\n')).toMatch(/swipe down from the grabber did not close it/);
+});
+
+test('a long sheet scrolls; scrolled, a drag scrolls it back and only the grabber closes it', async ({ page }) => {
+  await page.goto(URL);
+  await page.evaluate(() => scrollTo(0, 300));
+  await click(page, '[data-open=long]');
+  const scrolled = () => page.evaluate(() => document.getElementById('long').scrollTop);
+  await swipe(page, { x: 195, y: 500 }, { x: 195, y: 250 });
+  await page.waitForTimeout(500);
+  const down = await scrolled();
+  expect(down).toBeGreaterThan(100);
+  await swipe(page, { x: 195, y: 300 }, { x: 195, y: 360 }, { stepMs: 40 });
+  await page.waitForTimeout(500);
+  expect(await scrolled()).toBeLessThan(down);
+  expect(await isOpen(page, 'long')).toBe(true);
+  // Its end does not pull the page along.
+  await page.evaluate(() => (document.getElementById('long').scrollTop = 1e6));
+  await swipe(page, { x: 195, y: 500 }, { x: 195, y: 250 });
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => scrollY)).toBe(300);
+  const { top } = await box(page, '#long');
+  await swipe(page, { x: 195, y: top + 10 }, { x: 195, y: top + 300 });
+  await page.waitForTimeout(400);
+  expect(await isOpen(page, 'long')).toBe(false);
+  expect(await page.evaluate(() => scrollY)).toBe(300);
+});
+
+test('a slow drag back and a sideways drag close nothing; a tap on the grabber does', async ({ page }) => {
+  await page.goto(URL);
+  await click(page, '[data-open=menu]');
+  const { top } = await box(page, '#menu');
+  await swipe(page, { x: 60, y: top + 120 }, { x: 300, y: top + 150 });
+  await page.waitForTimeout(300);
+  expect(await isOpen(page, 'menu')).toBe(true);
+  await page.touchscreen.tap(195, top + 10);
+  await page.waitForTimeout(100);
+  expect(await page.evaluate(() => window.reasons)).toEqual(['grabber']);
+});
+
+test('the page is usable again: it scrolls, and nothing of the sheet is left on it', async ({ page }) => {
+  await page.goto(URL);
+  const before = await page.evaluate(() => document.documentElement.getAttribute('style') + document.body.getAttribute('style'));
+  await click(page, '[data-open=panel]');
+  expect(await page.evaluate(() => document.querySelector('main').inert && !document.getElementById('scrim').inert)).toBe(true);
+  await page.touchscreen.tap(195, 40);
+  await page.waitForTimeout(200);
+  expect(await isOpen(page, 'panel')).toBe(false);
+  expect(await page.evaluate(() => document.querySelectorAll('[inert], [data-sheet], [data-sheet-grabber]').length)).toBe(0);
+  expect((await page.evaluate(() => (document.documentElement.getAttribute('style') || null) + (document.body.getAttribute('style') || null)))).toBe(before);
+  await swipe(page, { x: 195, y: 500 }, { x: 195, y: 200 });
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(50);
+});
+
+test('a panel that becomes a side column is no sheet: no grabber', async ({ page }) => {
+  await page.goto(URL);
+  await click(page, '[data-open=panel]');
+  const shown = () => page.evaluate(() => getComputedStyle(document.querySelector('[data-sheet-grabber]')).display);
+  expect(await shown()).toBe('flex');
+  await page.setViewportSize({ width: 900, height: 600 });
+  await expect.poll(shown).toBe('none');
+});
+
+test.describe('Back, where the browser sends no close request', () => {
+  // Chromium has had CloseWatcher since 120, and calls a window's own listeners in the order they were added, capture or not.
+  test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one');
+  const visit = async (page) => {
+    await page.addInitScript(() => delete window.CloseWatcher);
+    await page.goto(URL);
+    await page.evaluate(() => history.pushState(null, '', '?view=list'));
+  };
+  const back = async (page) => {
+    await page.evaluate(() => history.back());
+    await page.waitForTimeout(200);
+  };
+  const search = (page) => page.evaluate(() => location.search);
+
+  test('closes the sheet and stays; the next one leaves; the router hears only the second', async ({ page }) => {
+    await visit(page);
+    await click(page, '[data-open=menu]');
+    await back(page);
+    expect(await isOpen(page, 'menu')).toBe(false);
+    expect([await search(page), await page.evaluate(() => window.heard)]).toEqual(['?view=list', 0]);
+    await back(page);
+    expect([await search(page), await page.evaluate(() => window.heard)]).toEqual(['', 1]);
+  });
+
+  test('after a swipe closed it, Back leaves at once: no stale step', async ({ page }) => {
+    await visit(page);
+    await click(page, '[data-open=menu]');
+    const { top } = await box(page, '#menu');
+    await swipe(page, { x: 195, y: top + 10 }, { x: 195, y: top + 220 });
+    await page.waitForTimeout(400);
+    expect(await isOpen(page, 'menu')).toBe(false);
+    await back(page);
+    expect(await search(page)).toBe('');
+  });
+
+  test('an address replaced from the sheet stays', async ({ page }) => {
+    await visit(page);
+    await click(page, '[data-open=menu]');
+    await click(page, '#swaps');
+    await page.waitForTimeout(200);
+    expect([await search(page), await page.evaluate(() => window.heard)]).toEqual(['?view=swapped', 0]);
+    await back(page);
+    expect(await search(page)).toBe('');
+  });
+
+  test('a place opened from the sheet stays; Back from it is one press, and the next leaves', async ({ page }) => {
+    await visit(page);
+    await click(page, '[data-open=menu]');
+    await click(page, '#goes');
+    await page.waitForTimeout(200);
+    expect(await search(page)).toBe('?view=other');
+    await back(page);
+    expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=list', '?view=list']);
+    await back(page);
+    expect(await search(page)).toBe('');
+  });
+});

@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+/** The gesture on a scripted finger; a real one is in `e2e/`. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { attachSwipe, swipeCloses } from '../src/index.js';
+
+describe('whether a drag closes', () => {
+  it.each([
+    ['far, however slow', { dy: 130, speed: 0, height: 800 }, true],
+    ['a quarter of a short sheet', { dy: 60, speed: 0, height: 200 }, true],
+    ['a flick', { dy: 40, speed: 0.8, height: 800 }, true],
+    ['a short slow pull', { dy: 40, speed: 0.1, height: 800 }, false],
+    ['a twitch, however fast', { dy: 10, speed: 3, height: 800 }, false],
+  ])('%s', (_what, drag, closes) => {
+    expect(swipeCloses(drag)).toBe(closes);
+  });
+});
+
+describe('the gesture on a sheet', () => {
+  let sheet: HTMLElement;
+  let list: HTMLElement;
+  let row: HTMLElement;
+  let enabled: boolean;
+  let detach: () => void;
+  const onClose = vi.fn();
+  let t = 0;
+
+  const touch = (type: string, at: { x: number; y: number } | null, on: Element, { fingers = 1, cancelable = true } = {}) => {
+    const e = new Event(type, { bubbles: true, cancelable });
+    const points = at ? Array.from({ length: fingers }, () => ({ clientX: at.x, clientY: at.y })) : [];
+    Object.defineProperty(e, 'touches', { value: points });
+    Object.defineProperty(e, 'timeStamp', { value: t });
+    on.dispatchEvent(e);
+    return e;
+  };
+  /** Drag from (100, 100) by (dx, dy) in ten moves over `ms`; returns the first move. */
+  const drag = (on: Element, { dx = 0, dy = 0, ms = 1_000, ...opts }: { dx?: number; dy?: number; ms?: number; fingers?: number; cancelable?: boolean }) => {
+    touch('touchstart', { x: 100, y: 100 }, on, opts);
+    let first: Event | null = null;
+    for (let i = 1; i <= 10; i++) {
+      t += ms / 10;
+      const e = touch('touchmove', { x: 100 + (dx * i) / 10, y: 100 + (dy * i) / 10 }, on, opts);
+      first ??= e;
+    }
+    return first!;
+  };
+  const lift = (on: Element) => {
+    touch('touchend', null, on);
+    vi.advanceTimersByTime(500);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    onClose.mockClear();
+    enabled = true;
+    document.body.innerHTML = '<div id="s"><h2>Settings</h2><div id="l"><button>row</button></div><input type="range"></div>';
+    sheet = document.getElementById('s')!;
+    list = document.getElementById('l')!;
+    row = list.querySelector('button')!;
+    Object.defineProperty(sheet, 'offsetHeight', { value: 800 });
+    detach = attachSwipe(sheet, { onClose, enabled: () => enabled, reducedMotion: () => false });
+  });
+  afterEach(() => {
+    detach();
+    vi.useRealTimers();
+  });
+
+  it('follows the finger, then slides away and closes once', () => {
+    const first = drag(sheet.querySelector('h2')!, { dy: 200 });
+    expect(first.defaultPrevented).toBe(true); // the browser neither scrolls nor clicks
+    expect(sheet.style.transform).toBe('translateY(200px)');
+    expect(onClose).not.toHaveBeenCalled();
+    lift(sheet);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('closes from a row of a list at its top; over a scrolled list the browser scrolls', () => {
+    drag(row, { dy: 200 });
+    lift(row);
+    expect(onClose).toHaveBeenCalledOnce();
+    onClose.mockClear();
+    list.scrollTop = 50;
+    expect(drag(row, { dy: 200 }).defaultPrevented).toBe(false);
+    lift(row);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a short pull springs back; a flick closes; a drag that comes to rest is no flick', () => {
+    drag(sheet, { dy: 40 });
+    lift(sheet);
+    expect(sheet.style.transform).toBe('');
+    expect(onClose).not.toHaveBeenCalled();
+    drag(sheet, { dy: 60, ms: 60 });
+    t += 400;
+    lift(sheet);
+    expect(onClose).not.toHaveBeenCalled();
+    drag(sheet, { dy: 60, ms: 60 });
+    lift(sheet);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['sideways', { dx: 200, dy: 40 }],
+    ['upwards', { dy: -200 }],
+    ['two fingers', { dy: 200, fingers: 2 }],
+    ['a scroll the browser already owns', { dy: 200, cancelable: false }],
+  ])('%s is not a swipe', (_what, how) => {
+    drag(sheet, how);
+    lift(sheet);
+    expect(sheet.style.transform).toBe('');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a slider keeps its own drag; a side panel (not a sheet) never closes this way', () => {
+    drag(sheet.querySelector('input')!, { dy: 200 });
+    lift(sheet);
+    enabled = false;
+    drag(sheet, { dy: 200 });
+    lift(sheet);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("a control that turns the browser's gestures off keeps its drag (a drum pad being placed)", () => {
+    const real = window.getComputedStyle.bind(window);
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => (el === row ? ({ touchAction: 'none' } as CSSStyleDeclaration) : real(el)));
+    expect(drag(row, { dy: 200 }).defaultPrevented).toBe(false);
+    lift(row);
+    expect(onClose).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it("a tap's jitter stays a tap: nothing is refused, nothing moves", () => {
+    touch('touchstart', { x: 100, y: 100 }, row);
+    expect(touch('touchmove', { x: 101, y: 104 }, row).defaultPrevented).toBe(false);
+    expect(sheet.style.transform).toBe('');
+    lift(row);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a touch the system takes away springs back', () => {
+    drag(sheet, { dy: 300 });
+    touch('touchcancel', null, sheet);
+    expect(sheet.style.transform).toBe('');
+    lift(sheet);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

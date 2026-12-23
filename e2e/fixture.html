@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>sheets</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; min-height: 3000px; }
+  dialog, .panel { box-sizing: border-box; background: #234; color: #fff; border: 0; padding: 0 16px 16px; }
+  dialog { margin: auto 0 0; width: 100vw; max-width: 100vw; max-height: 80vh; overflow: auto; border-radius: 16px 16px 0 0; }
+  #scrim { position: fixed; inset: 0; background: #0008; }
+  .panel { position: fixed; left: 0; right: 0; bottom: 0; max-height: 80vh; overflow: auto; }
+  [hidden] { display: none !important; }
+  .rows > * { display: block; width: 100%; height: 48px; margin: 4px 0; }
+  @media (min-width: 700px) { .panel { left: auto; top: 0; width: 300px; max-height: none; } }
+</style>
+<header><a id="link" href="#link">a link</a> <span id="route"></span></header>
+<main><button data-open="menu">menu</button> <button data-open="long">long</button> <button data-open="panel">panel</button></main>
+<dialog id="menu"><input id="name" value="a name" /><div class="rows"><button>one</button><button>two</button><button>three</button><button id="goes">goes somewhere</button><button id="swaps">changes the address</button></div></dialog>
+<dialog id="long"><div class="rows" id="rows"></div><input type="range" id="range" /></dialog>
+<div id="scrim" hidden></div>
+<div class="panel" id="panel" hidden><div class="rows"><button>one</button><button>two</button><button>three</button><button>four</button></div></div>
+<script type="module">
+  import { attachSheet } from '../dist/index.js';
+  rows.innerHTML = Array.from({ length: 40 }, (_, i) => `<button>row ${i}</button>`).join('');
+  window.reasons = [];
+  // A router: it draws what the address says, whenever the history moves.
+  window.heard = 0;
+  const draw = () => (route.textContent = location.search || 'home');
+  addEventListener('popstate', () => { window.heard++; draw(); });
+  draw();
+  let sheet;
+  const close = {};
+  for (const b of document.querySelectorAll('[data-open]')) {
+    const el = document.getElementById(b.dataset.open);
+    const isDialog = el instanceof HTMLDialogElement;
+    b.onclick = () => {
+      if (isDialog) el.showModal(); else { el.hidden = false; scrim.hidden = false; }
+      sheet = attachSheet(el, { backdrop: isDialog ? null : scrim, onClose: close[el.id] });
+    };
+    close[el.id] = (reason) => {
+      window.reasons.push(reason);
+      sheet.detach();
+      if (isDialog) el.close(); else { el.hidden = true; scrim.hidden = true; }
+    };
+  }
+  goes.onclick = () => { history.pushState(null, '', '?view=other'); draw(); close.menu('action'); };
+  swaps.onclick = () => { history.replaceState(history.state, '', '?view=swapped'); draw(); close.menu('action'); };
+</script>

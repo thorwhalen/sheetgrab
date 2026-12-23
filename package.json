@@ -1,0 +1,70 @@
+{
+  "name": "sheetgrab",
+  "version": "0.1.0",
+  "description": "A bottom sheet's behaviour for the element you already have: swipe down to close, the page behind held still, backdrop, Escape and Back. No framework, no dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Thor Whalen",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thorwhalen/sheetgrab.git"
+  },
+  "homepage": "https://github.com/thorwhalen/sheetgrab#readme",
+  "bugs": "https://github.com/thorwhalen/sheetgrab/issues",
+  "keywords": [
+    "bottom-sheet",
+    "sheet",
+    "drawer",
+    "swipe",
+    "swipe-to-close",
+    "dialog",
+    "scroll-lock",
+    "touch",
+    "mobile"
+  ],
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./check": {
+      "types": "./dist/check.d.ts",
+      "default": "./dist/check.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "sheetgrab": "bin/sheetgrab.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "npm --prefix e2e test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "jsdom": "^27.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

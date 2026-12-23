@@ -1,0 +1,75 @@
+# sheetgrab
+
+A bottom sheet's behaviour for the element you already have. No framework, no dependencies, no stylesheet.
+
+```js
+import { attachSheet } from 'sheetgrab';
+
+dialog.showModal();
+const sheet = attachSheet(dialog, {
+  onClose() {
+    sheet.detach();
+    dialog.close();
+  },
+});
+```
+
+The panel now does what a sheet looks like it does:
+
+- **A swipe down closes it**: from the grabber, or from its content when that is scrolled to its top. It follows the finger, closes past a quarter of its height (at most 120 px) or on a flick, and springs back otherwise. A long sheet still scrolls.
+- **The page behind stays still** and takes no input, on iOS Safari too, and is where it was when the sheet closes. (`showModal()` alone does not do this: the page is inert, but it scrolls.)
+- **The backdrop, Escape and Back close it.** Where the browser has no close request (Safari), Back is one history entry that a router never notices.
+- **It stands on the on-screen keyboard** while a field in it is focused.
+- **Reduced motion** skips the slides.
+
+`attachSheet` draws the grabber itself, so a grabber exists only where the swipe works. The look, the content and the focus stay yours.
+
+## A panel that is not a `<dialog>`
+
+Pass the element behind it. Everything beside the panel is made `inert` while it is open.
+
+```js
+attachSheet(panel, { backdrop: scrim, onClose });
+```
+
+A panel that turns into a side column or a centred box on a wide window stops being a sheet there: no grabber, no swipe. That is measured; `enabled: () => boolean` decides it yourself.
+
+## Options
+
+| Option | Default | |
+|---|---|---|
+| `onClose(reason)` | | `swipe`, `grabber`, `backdrop`, `escape` or `back`. Hide the panel and `detach()`. |
+| `enabled()` | reaches the bottom, nearly full width | whether the panel is a sheet now |
+| `backdrop` | the dialog's own | the element drawn behind the panel |
+| `grabberLabel` | `Close` | the grabber is a button with this name; `''` makes it a bare handle, for a sheet with its own close button |
+| `lock`, `inert`, `escape`, `back` | `true` | switch a part off when the host already does it (`inert` is off for a modal dialog, which does) |
+| `reducedMotion()`, `tuning` | the system's; `SWIPE_DEFAULTS` | |
+
+Place the grabber yourself with an empty `<div data-sheet-grabber></div>` in the panel (in React, render it and call `attachSheet` from a ref). Style it with `--sheetgrab-color`, `--sheetgrab-opacity` and `--sheetgrab-height`. A control with a vertical drag of its own keeps it if it is a slider, has `touch-action: none`, or carries `data-own-drag`.
+
+The parts are exported too: `attachSwipe` (the gesture alone) and `lockPage`.
+
+## Check your sheets
+
+In a Playwright test with a touch screen (`hasTouch`, `isMobile`), try a sheet as a person does. It works on any sheet, not only one made with this package:
+
+```js
+import { checkSheet } from 'sheetgrab/testing';
+
+expect(await checkSheet(page, { sheet: '.my-sheet', open: () => page.getByRole('button', { name: 'More' }).tap() })).toEqual([]);
+// ["a swipe down from the grabber did not close it", "a drag on the backdrop: the page behind moved from 120 to 0"]
+```
+
+And fail a build on a grabber drawn by hand, where nothing says that a swipe works:
+
+```sh
+npx sheetgrab check src
+```
+
+Keep one with a comment on its line or the line above: `grabber-ok: <why>`. In a unit test, `drawnGrabbers(source)` from `sheetgrab/check` does the same on a string.
+
+## Development
+
+`npm test` runs the unit tests; `npm --prefix e2e install && npm run e2e` runs the browser ones (Chromium's own touch input, WebKit, Firefox) over the built package.
+
+MIT.
