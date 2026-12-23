@@ -61,7 +61,12 @@ jobs:
         id: v
         run: |
           v=$(node -p "require('./package.json').version")
-          if ! npm view sheetgrab name >/dev/null 2>&1; then echo "::warning::sheetgrab is not on npm yet: the first version is published by hand, then CI takes over"; echo skip=1 >> "$GITHUB_OUTPUT"; exit 0; fi
+          if ! seen=$(npm view sheetgrab name 2>&1); then
+            # only a 404 means "not there yet"; anything else must not end in a green run that released nothing
+            case "$seen" in *E404*) ;; *) echo "::error::npm cannot be read: $seen"; exit 1 ;; esac
+            echo "::warning::sheetgrab is not on npm yet: the first version is published by hand, then CI takes over"
+            echo skip=1 >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if npm view "sheetgrab@$v" version >/dev/null 2>&1; then echo "::warning::sheetgrab@$v already published"; echo skip=1 >> "$GITHUB_OUTPUT"; fi
       - if: steps.gate.outputs.go == '1' && steps.v.outputs.skip != '1'
         run: npm publish --provenance --access public --ignore-scripts
