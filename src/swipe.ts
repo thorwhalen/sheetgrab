@@ -16,9 +16,10 @@
 
 /** What counts as closing. Distances in CSS px, speeds in px/ms, times in ms. */
 export interface SwipeTuning {
-  /** Let go this far down, or at `closeShare` of the sheet's height if that is less, the sheet closes. */
+  /** Let go this far down, or at `closeShare` of the sheet's height if that is less, the sheet closes; never before `closeMinPx`, so a pull that means nothing does not close a low sheet. */
   closePx: number;
   closeShare: number;
+  closeMinPx: number;
   /** A flick closes it sooner: at least this fast over the last `flickWindowMs`, having gone `flickMinPx`. */
   flickSpeed: number;
   flickMinPx: number;
@@ -31,7 +32,7 @@ export interface SwipeTuning {
   slideMs: number;
 }
 
-export const SWIPE_DEFAULTS: Readonly<SwipeTuning> = { closePx: 120, closeShare: 0.25, flickSpeed: 0.5, flickMinPx: 24, flickWindowMs: 100, slopPx: 6, steepness: 1.5, slideMs: 180 };
+export const SWIPE_DEFAULTS: Readonly<SwipeTuning> = { closePx: 120, closeShare: 0.25, closeMinPx: 56, flickSpeed: 0.5, flickMinPx: 24, flickWindowMs: 100, slopPx: 6, steepness: 1.5, slideMs: 180 };
 
 export interface SwipeOptions {
   /** Close the sheet (called once it has slid away). */
@@ -56,7 +57,7 @@ const TEXT_FIELD = 'input, textarea, [contenteditable]:not([contenteditable="fal
 export function swipeCloses({ dy, speed, height }: { dy: number; speed: number; height: number }, tuning: Partial<SwipeTuning> = {}): boolean {
   const t = { ...SWIPE_DEFAULTS, ...tuning };
   if (dy >= t.flickMinPx && speed >= t.flickSpeed) return true;
-  return dy >= Math.min(t.closePx, height * t.closeShare);
+  return dy >= Math.min(t.closePx, Math.max(t.closeMinPx, height * t.closeShare));
 }
 
 /** Whether the page is pinched larger: then a drag pans it, and nothing here may refuse that. */

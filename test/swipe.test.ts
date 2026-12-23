@@ -7,6 +7,9 @@ describe('whether a drag closes', () => {
   it.each([
     ['far, however slow', { dy: 130, speed: 0, height: 800 }, true],
     ['a quarter of a short sheet', { dy: 60, speed: 0, height: 200 }, true],
+    ['a short slow pull on a low sheet', { dy: 40, speed: 0.1, height: 149 }, false],
+    ['a longer one on it', { dy: 60, speed: 0.1, height: 149 }, true],
+    ['a flick on it', { dy: 40, speed: 0.8, height: 149 }, true],
     ['a flick', { dy: 40, speed: 0.8, height: 800 }, true],
     ['a short slow pull', { dy: 40, speed: 0.1, height: 800 }, false],
     ['a twitch, however fast', { dy: 10, speed: 3, height: 800 }, false],

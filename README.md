@@ -16,7 +16,7 @@ const sheet = attachSheet(dialog, {
 
 The panel now does what a sheet looks like it does:
 
-- **A swipe down closes it**: from the grabber, or from its content when that is scrolled to its top. It follows the finger, closes past a quarter of its height (at most 120 px) or on a flick, and springs back otherwise. A long sheet still scrolls.
+- **A swipe down closes it**: from the grabber, or from its content when that is scrolled to its top. It follows the finger, closes past a quarter of its height (at least 56 px, at most 120) or on a flick, and springs back otherwise. A long sheet still scrolls.
 - **The page behind stays still** and takes no input, on iOS Safari too, and is where it was when the sheet closes. (`showModal()` alone does not do this: the page is inert, but it scrolls.)
 - **The backdrop, Escape and Back close it.** Chromium on Android sends Back as a close request; elsewhere on a touch screen (Safari, Firefox) Back is one history entry that a router never notices.
 - **It stands on the on-screen keyboard** while a field in it is focused.
