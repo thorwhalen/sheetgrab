@@ -64,6 +64,19 @@ describe('the gesture on a sheet', () => {
     vi.useRealTimers();
   });
 
+  it('keeps the finger when a redraw takes what it is on out of the sheet', () => {
+    const under = sheet.querySelector('h2')!;
+    drag(under, { dy: 80 });
+    under.remove();
+    expect(touch('touchmove', { x: 100, y: 300 }, under).defaultPrevented).toBe(true);
+    expect(sheet.style.transform).toBe('translateY(200px)');
+    lift(under);
+    expect(onClose).toHaveBeenCalledOnce();
+    // Let go of: a later touch on it is nothing to the sheet.
+    touch('touchmove', { x: 100, y: 300 }, under);
+    expect(sheet.style.transform).toBe('');
+  });
+
   it('follows the finger, then slides away and closes once', () => {
     const first = drag(sheet.querySelector('h2')!, { dy: 200 });
     expect(first.defaultPrevented).toBe(true); // the browser neither scrolls nor clicks

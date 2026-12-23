@@ -87,6 +87,8 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   let start: { x: number; y: number } | null = null;
   let dragging = false;
   let recent: { t: number; y: number }[] = [];
+  /** What the finger came down on: its touch is told to it alone, so once a redraw has taken it out of the sheet the sheet hears no more. */
+  let held: HTMLElement | null = null;
   let sliding: ReturnType<typeof setTimeout> | undefined;
   let tidying: ReturnType<typeof setTimeout> | undefined;
   /** The host's own inline values, and the transform it draws the sheet with, while a drag has replaced them. */
@@ -116,6 +118,7 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
     else done();
   };
   const forget = (): void => {
+    letGo();
     start = null;
     dragging = false;
     recent = [];
@@ -186,6 +189,7 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
     // A <dialog>'s own backdrop reports the dialog as its target: a drag that starts there is not on the sheet.
     if (e.target === sheet && outside(sheet, clientX, clientY)) return;
     begin(clientX, clientY, e.timeStamp);
+    hold(e.target);
   };
   const onMove = (e: TouchEvent): void => {
     const p = e.touches[0];
@@ -194,6 +198,24 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
     if (p && move(p.clientX, p.clientY, e.timeStamp, free) && e.cancelable) e.preventDefault();
   };
   const onEnd = (e: TouchEvent): void => end(e.timeStamp);
+  const gone = (e: TouchEvent): void => {
+    if (sheet.contains(e.target as Node)) return;
+    if (e.type === 'touchmove') onMove(e);
+    else if (e.type === 'touchend') onEnd(e);
+    else cancel();
+  };
+  function hold(target: EventTarget | null): void {
+    held = target as HTMLElement | null;
+    held?.addEventListener('touchmove', gone, { passive: false });
+    held?.addEventListener('touchend', gone);
+    held?.addEventListener('touchcancel', gone);
+  }
+  function letGo(): void {
+    held?.removeEventListener('touchmove', gone);
+    held?.removeEventListener('touchend', gone);
+    held?.removeEventListener('touchcancel', gone);
+    held = null;
+  }
 
   // A mouse or a pen, on the grabber alone (elsewhere it selects text and presses buttons).
   let dragged = false;
@@ -230,6 +252,7 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   grabber?.addEventListener('pointercancel', onLost);
   grabber?.addEventListener('click', onClick, { capture: true });
   return () => {
+    letGo();
     clearTimeout(sliding);
     restore();
     sheet.removeEventListener('touchstart', onStart);

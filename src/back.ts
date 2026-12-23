@@ -7,7 +7,7 @@
  * place: it shows what the entry under it (its base) shows. So nothing else on the page may notice it:
  *
  * - a `popstate` that only crosses a step is heard here first and goes no further, so a router never
- *   re-renders for it;
+ *   re-renders for it; nor does the `hashchange` that follows when the sheet had changed the fragment;
  * - an address the page replaced while the sheet was open is carried down to the base;
  * - a step whose sheet is gone (a place was opened over it, the page was loaded again) is dead: whoever
  *   lands on it is taken on, so no press of Back or Forward does nothing.
@@ -21,11 +21,18 @@ export const STEP_KEY = 'sheetgrabStep';
 export const BASE_KEY = 'sheetgrabBase';
 const UNDER_KEY = 'sheetgrabUnder';
 
+/** A `popstate`, or a `hashchange` with its two addresses. */
+interface StepEvent {
+  stopImmediatePropagation(): void;
+  oldURL?: string;
+  newURL?: string;
+}
+
 /** The slice of the window the steps use (a test passes its own). */
 export interface StepsWindow {
   location: { href: string };
   history: { state: unknown; pushState(state: unknown, unused: string, url?: string | URL | null): void; replaceState(state: unknown, unused: string, url?: string | URL | null): void; go(n: number): void };
-  addEventListener(type: string, fn: (e: { stopImmediatePropagation(): void }) => void, options?: { capture: true }): void;
+  addEventListener(type: string, fn: (e: StepEvent) => void, options?: { capture: true }): void;
   scrollX: number;
   scrollY: number;
   scrollTo(options: { left: number; top: number; behavior: 'instant' }): void;
@@ -96,15 +103,24 @@ export function createSteps(win: StepsWindow): Steps {
     globalThis.requestAnimationFrame?.(put);
   };
 
-  const onPop = (e: { stopImmediatePropagation(): void }): void => {
+  /** The addresses on the two sides of the last step crossed: a `hashchange` between them is the step's. */
+  let crossed: { from: string; to: string } | null = null;
+  const onHash = (e: StepEvent): void => {
+    if (crossed && e.oldURL === crossed.from && e.newURL === crossed.to) e.stopImmediatePropagation();
+    crossed = null;
+  };
+
+  const onPop = (e: StepEvent): void => {
     const left = here;
     look();
+    crossed = null;
     const own = ownPops > 0;
     if (own) ownPops -= 1;
     const [from, to] = [depthOf(left.state), depthOf(here.state)];
     if (baseOf(here.state) !== undefined && baseOf(here.state) === baseOf(left.state)) {
       // Only a step was crossed: the page shows what it showed.
       e.stopImmediatePropagation();
+      crossed = { from: left.href, to: here.href };
       if (from > to && left.href !== here.href) {
         replace(here.state, '', left.href);
         look();
@@ -135,6 +151,7 @@ export function createSteps(win: StepsWindow): Steps {
   };
 
   win.addEventListener('popstate', onPop, { capture: true });
+  win.addEventListener('hashchange', onHash, { capture: true });
   // The page's own writes: read as they are made (by the next `popstate` it is another entry's), and a step stays a step, a new place a place.
   history.pushState = (state, unused, url) => {
     push(marked(state, null), unused, url);

@@ -6,7 +6,7 @@ interface Entry {
   state: unknown;
   href: string;
 }
-type PopListener = (e: { stopImmediatePropagation(): void }) => void;
+type PopListener = (e: { stopImmediatePropagation(): void; oldURL?: string; newURL?: string }) => void;
 
 /** A tab: its entries, its listeners, and a router that notes each address it is told of. */
 class Tab {
@@ -14,6 +14,8 @@ class Tab {
   at = 0;
   listeners: Record<string, PopListener[]> = {};
   routed: string[] = [];
+  /** The fragment changes the page heard of. */
+  hashes: string[] = [];
   win: StepsWindow;
   constructor() {
     const tab = this;
@@ -36,10 +38,16 @@ class Tab {
   }
   move(n: number): void {
     if (!this.entries[this.at + n]) return;
+    const oldURL = this.entries[this.at]!.href;
     this.at += n;
+    const newURL = this.entries[this.at]!.href;
     let stopped = false;
     for (const fn of this.listeners.popstate ?? []) if (!stopped) fn({ stopImmediatePropagation: () => (stopped = true) });
     if (!stopped) this.routed.push(this.win.location.href);
+    if (oldURL.split('#')[0] !== newURL.split('#')[0] || oldURL === newURL) return;
+    stopped = false;
+    for (const fn of this.listeners.hashchange ?? []) if (!stopped) fn({ stopImmediatePropagation: () => (stopped = true), oldURL, newURL });
+    if (!stopped) this.hashes.push(newURL);
   }
   /** Go somewhere, as a page does. */
   visit(url: string): void {
@@ -104,6 +112,19 @@ describe('Back', () => {
     steps.open(close);
     tab.win.history.replaceState(tab.win.history.state, '', '/list?q=1');
     expect([tab.press(-1), tab.press(-1)]).toEqual(['/list?q=1', '/']);
+  });
+
+  it('a fragment the sheet changed is no fragment change once it closes, by Back or otherwise; a real one still is', () => {
+    const release = steps.open(close);
+    tab.win.history.replaceState(tab.win.history.state, '', '/list#game=2');
+    release();
+    vi.advanceTimersByTime(1_000);
+    expect([tab.win.location.href, tab.routed, tab.hashes]).toEqual(['/list#game=2', [], []]);
+    steps.open(close);
+    tab.win.history.replaceState(tab.win.history.state, '', '/list#game=3');
+    expect([tab.press(-1), tab.hashes]).toEqual(['/list#game=3', []]);
+    tab.visit('/list#game=4');
+    expect([tab.press(-1), tab.hashes]).toEqual(['/list#game=3', ['/list#game=3']]);
   });
 
   it('a place opened from the sheet: Back from it is one press, Forward returns to it, also when it had a sheet of its own', () => {
