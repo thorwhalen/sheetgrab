@@ -21,3 +21,52 @@ jobs:
       - run: npx --prefix e2e playwright install --with-deps chromium webkit firefox
         working-directory: e2e
       - run: npm run e2e
+
+  publish:
+    # Released by a push to main whose commit SUBJECT has the marker; the body is ignored, so prose may mention it.
+    # npm's trusted publisher for `sheetgrab` points at this file: keep its name.
+    needs: test
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-npm]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC): there is no token
+    steps:
+      - name: Publish only when the commit subject carries the marker
+        id: gate
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          subject="$(printf '%s\n' "$MSG" | head -n1)"
+          # a revert quotes the subject it reverts, marker included: that is not a release
+          case "$subject" in Revert*) echo "::notice::a revert; not publishing" ;; *"[publish-npm]"*) echo go=1 >> "$GITHUB_OUTPUT" ;; *) echo "::notice::marker only in the body; not publishing" ;; esac
+      - if: steps.gate.outputs.go == '1'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - if: steps.gate.outputs.go == '1'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24, registry-url: https://registry.npmjs.org, cache: npm }
+      - if: steps.gate.outputs.go == '1'
+        name: Ensure npm >= 11.5.1 (required for OIDC trusted publishing)
+        run: |
+          if ! node -e "const [a,b,c]=process.argv[1].split('.').map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)"; then
+            npm install -g npm@^11.5.1
+          fi
+      - if: steps.gate.outputs.go == '1'
+        run: npm ci --ignore-scripts
+      - if: steps.gate.outputs.go == '1'
+        run: npm run build
+      - if: steps.gate.outputs.go == '1'
+        name: Skip when this version is already on npm
+        id: v
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if ! seen=$(npm view sheetgrab name 2>&1); then
+            # only a 404 means "not there yet"; anything else must not end in a green run that released nothing
+            case "$seen" in *E404*) ;; *) echo "::error::npm cannot be read: $seen"; exit 1 ;; esac
+            echo "::warning::sheetgrab is not on npm yet: the first version is published by hand, then CI takes over"
+            echo skip=1 >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if npm view "sheetgrab@$v" version >/dev/null 2>&1; then echo "::warning::sheetgrab@$v already published"; echo skip=1 >> "$GITHUB_OUTPUT"; fi
+      - if: steps.gate.outputs.go == '1' && steps.v.outputs.skip != '1'
+        run: npm publish --provenance --access public --ignore-scripts
