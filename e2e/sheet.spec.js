@@ -139,6 +139,20 @@ test.describe('Back, where the browser sends no close request', () => {
   };
   const search = (page) => page.evaluate(() => location.search);
 
+  test('a fragment the sheet changed is no news to the page when it closes', async ({ page }) => {
+    // Heard from before the package is there, as a page's own listener is.
+    await page.addInitScript(() => { window.hashes = 0; addEventListener('hashchange', () => window.hashes++); });
+    await visit(page);
+    for (const close of [() => back(page), () => page.keyboard.press('Escape')]) {
+      await click(page, '[data-open=menu]');
+      await page.evaluate(() => history.replaceState(history.state, '', `#n${Math.random()}`));
+      const href = await page.evaluate(() => location.href);
+      await close();
+      await page.waitForTimeout(500);
+      expect([await isOpen(page, 'menu'), await page.evaluate(() => location.href), await page.evaluate(() => window.hashes)]).toEqual([false, href, 0]);
+    }
+  });
+
   test('closes the sheet and stays; the next one leaves; the router hears only the second', async ({ page }) => {
     await visit(page);
     await click(page, '[data-open=menu]');

@@ -30,6 +30,8 @@ export interface SheetCheck {
   open(): Promise<void>;
   /** Check Back. Default true. */
   back?: boolean;
+  /** Check Escape. Default true; false for a panel whose Escape means something of its own. */
+  escape?: boolean;
   /** The page behind takes no input while it is open. Default true; false for a panel the page is used beside. */
   inert?: boolean;
   /** Milliseconds to let a slide or a close finish. */
@@ -106,7 +108,7 @@ const look = (page: PageLike, sheet: string): Promise<Seen> =>
   }, sheet);
 
 /** Every way in which a sheet does not do what a sheet does; empty when it does. */
-export async function checkSheet(page: PageLike, { sheet, open, back = true, inert = true, settleMs = 450 }: SheetCheck): Promise<string[]> {
+export async function checkSheet(page: PageLike, { sheet, open, back = true, escape = true, inert = true, settleMs = 450 }: SheetCheck): Promise<string[]> {
   const faults: string[] = [];
   const see = (): Promise<Seen> => look(page, sheet);
   const settle = (): Promise<void> => page.waitForTimeout(settleMs);
@@ -203,7 +205,7 @@ export async function checkSheet(page: PageLike, { sheet, open, back = true, ine
     }
     for (const stray of strays) faults.push(`the page behind takes the keyboard: ${stray}`);
   }
-  if ((s = await reopen())) {
+  if (escape && (s = await reopen())) {
     await page.keyboard.press('Escape');
     await closed('Escape');
   }
