@@ -161,14 +161,15 @@ export function createSteps(win: StepsWindow): Steps {
     const [from, to] = [depthOf(left.state), depthOf(here.state)];
     /** The sheets this closes, if a person did it. */
     const closing = stack.filter((s) => s.base === baseOf(here.state) && s.depth > to);
-    // Ours only goes down to where it was sent. One that leaves the steps, or went further, has a person's press in it, and counts as that; so does whatever comes once ours is late.
-    const own = going?.to !== undefined && to >= going.to && !(going.late && (to !== going.to || to > from || closing.length > 0)) ? going : null;
+    // Ours only goes down to where it was sent. One that leaves the steps, or went further, has a person's press in it, and counts as that; so does what lands elsewhere once ours is late.
+    const own = going?.to !== undefined && to >= going.to && !(going.late && to !== going.to) ? going : null;
     going = null;
     if (baseOf(here.state) !== undefined && baseOf(here.state) === baseOf(left.state)) {
       // Only a step was crossed: the page shows what it showed.
       e.stopImmediatePropagation();
       crossed = { from: left.href, to: here.href };
-      if (left.href !== here.href) {
+      const changed = left.href !== here.href;
+      if (changed) {
         replace(here.state, '', left.href);
         look();
       }
@@ -176,11 +177,17 @@ export function createSteps(win: StepsWindow): Steps {
       if (own && to > own.to!) {
         // A press came first (or the page's own `history.back()`). Ours is still to come, and takes what is left as well as that press.
         going = own;
+        if (own.scroll) keepScroll(own.scroll);
         giveUp = setTimeout(() => {
           going = null;
-          flush();
+          flush(scrolled());
         }, POP_MS);
         return;
+      }
+      if (own && closing.length > 0) {
+        // A sheet opened while ours was on its way, and ours went under its step all the same: back up onto it.
+        const top = Math.max(...closing.map((s) => s.depth));
+        return go(top - to, { to: top, scroll: scrolled() });
       }
       if (own?.scroll) keepScroll(own.scroll);
       const down = live(here.state);
@@ -194,7 +201,8 @@ export function createSteps(win: StepsWindow): Steps {
       } else if (to > down) {
         // Forward onto a dead step: on to the place over it, or back if there is none.
         const place = own ? 0 : placeOf(here.state) || placeOf(left.state);
-        if (place > to) go(place - to);
+        // One step at a time while the address has to be carried: a step passed over would keep its old one.
+        if (place > to) go(changed ? 1 : place - to);
         else stepOff(down, { scroll: scrolled() });
       }
       return;

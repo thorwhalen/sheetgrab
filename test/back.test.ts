@@ -371,9 +371,72 @@ describe('dead steps, crossed the way a person was going', () => {
       settle();
       expect([tab.press(-1), close.mock.calls.length, tab.at]).toEqual(['/list', 1, 2]);
     });
+
+    it('Forward right after it was dropped goes on to the page over the steps', () => {
+      inARow();
+      tab.visit('/other');
+      settle();
+      // The step back that Back starts here is dropped, and the page left on the step.
+      const { go } = tab.win.history;
+      tab.win.history.go = () => {};
+      tab.press(-1);
+      tab.win.history.go = go;
+      expect(tab.press(1)).toBe('/other');
+    });
+
+    it('the page stays scrolled where the second sheet closed', () => {
+      steps.open(vi.fn())();
+      vi.advanceTimersByTime(25);
+      const release = steps.open(close);
+      tab.win.scrollY = 70;
+      release();
+      const { move } = tab;
+      tab.move = (n) => {
+        tab.win.scrollY = 0;
+        move.call(tab, n);
+      };
+      settle();
+      expect([tab.at, tab.win.scrollY]).toEqual([2, 70]);
+    });
   });
 
-  it('an address replaced since on the page below stays, over Forward and Back', () => {
+  it('a sheet opened while a step back is on its way under its own step keeps one: Back closes it', () => {
+    // Where it goes is settled as it is asked for.
+    tab.win.history.go = (n) => {
+      const to = tab.at + n;
+      setTimeout(() => tab.move(to - tab.at), 10);
+    };
+    steps.open(vi.fn())();
+    vi.advanceTimersByTime(25);
+    steps.open(close);
+    tab.win.scrollY = 40;
+    settle();
+    expect([close.mock.calls.length, tab.win.scrollY]).toEqual([0, 40]);
+    expect([tab.press(-1), close.mock.calls.length, tab.at]).toEqual(['/list', 1, 2]);
+    expect(tab.press(-1)).toBe('/before');
+  });
+
+  it('the scroll stays when a press of Back is taken for a step back that then has nowhere to go', () => {
+    tab = new Tab();
+    tab.win.history.go = (n) => void setTimeout(() => tab.move(n), 30);
+    steps = createSteps(tab.win);
+    const release = inARow();
+    tab.win.scrollY = 900;
+    release();
+    vi.advanceTimersByTime(25);
+    const { move } = tab;
+    // The browser scrolls before it tells of the new entry.
+    tab.move = (n) => {
+      if (tab.entries[tab.at + n]) tab.win.scrollY = 300;
+      move.call(tab, n);
+    };
+    tab.move(-1);
+    settle();
+    expect([tab.at, tab.win.scrollY]).toEqual([0, 900]);
+  });
+
+  it.each([1, 2])('an address replaced since on the page below stays, over Forward and Back: steps left behind: %i', (n) => {
+    if (n === 2) steps.open(vi.fn())();
     const release = steps.open(close);
     tab.visit('/other');
     release();

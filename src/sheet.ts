@@ -146,8 +146,8 @@ const chromium = (): boolean => /Chrom(e|ium)\//.test(navigator.userAgent);
 const coarse = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const history = (): Steps => (steps ??= createSteps(window as unknown as Parameters<typeof createSteps>[0]));
 
-// The page was loaded again with a sheet open: step off the entry it held, or the first Back would do nothing.
-if (typeof window !== 'undefined' && !chromium() && STEP_KEY in Object(window.history.state)) history();
+// The page may have been loaded again among steps left behind, or on one (with a sheet open): they are to be crossed before any sheet opens.
+if (typeof window !== 'undefined' && !chromium() && (coarse() || STEP_KEY in Object(window.history.state))) history();
 
 /** When Escape was last pressed: what tells its close request from Back's. */
 let escaped = -Infinity;

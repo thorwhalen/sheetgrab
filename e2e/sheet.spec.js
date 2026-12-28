@@ -355,6 +355,23 @@ test.describe('Back, where the browser sends no close request', () => {
     expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=list&q=2', '?view=list&q=2']);
   });
 
+  test('loaded again on either side of a step left behind, Forward and Back cross it', async ({ page }) => {
+    await visit(page);
+    await click(page, '[data-open=menu]');
+    await click(page, '#goes');
+    await page.waitForTimeout(200);
+    await page.reload();
+    await back(page);
+    expect(await search(page)).toBe('?view=list');
+    await page.reload();
+    await page.evaluate(() => history.forward());
+    await page.waitForTimeout(300);
+    expect(await search(page)).toBe('?view=other');
+    await back(page);
+    await back(page);
+    expect(await search(page)).toBe('');
+  });
+
   for (const restores of ['browser', 'router']) {
     test(`Back to a list left from a sheet: it is scrolled where it was, by the ${restores}`, async ({ page }) => {
       await visit(page);
