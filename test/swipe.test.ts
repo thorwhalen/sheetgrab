@@ -178,4 +178,73 @@ describe('the gesture on a sheet', () => {
     lift(sheet);
     expect([sheet.style.transform, sheet.style.transition]).toEqual(['translateX(-50px)', 'opacity 1s']);
   });
+
+  it('a slider whose thumbs take no pointer keeps a drag on its track; what is beside it still swipes', () => {
+    list.innerHTML = '<div id="area"><i id="track"></i><b role="slider" style="pointer-events: none"></b></div><p>text</p>';
+    for (const on of ['#area', '#track']) {
+      drag(list.querySelector(on)!, { dx: 70, dy: 120 });
+      lift(sheet);
+    }
+    expect(onClose).not.toHaveBeenCalled();
+    drag(list.querySelector('p')!, { dx: 70, dy: 120 });
+    lift(sheet);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a mouse on the grabber', () => {
+  let grabber: HTMLElement;
+  let detach: () => void;
+  const [onClose, onClick] = [vi.fn(), vi.fn()];
+  const send = (type: string, x: number, y: number) => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+    Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+    grabber.dispatchEvent(e);
+  };
+  /** Press at (100, 100), go through the points, let go: the click a browser sends to what holds the pointer comes at once. */
+  const press = (...points: [number, number][]) => {
+    onClick.mockClear();
+    send('pointerdown', 100, 100);
+    for (const [x, y] of points) send('pointermove', x, y);
+    const [x, y] = points[points.length - 1] ?? [100, 100];
+    send('pointerup', x, y);
+    grabber.click();
+    return onClick.mock.calls.length;
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    onClose.mockClear();
+    document.body.innerHTML = '<div id="s"><button>grab</button></div>';
+    grabber = document.querySelector('button')!;
+    const sheet = document.getElementById('s')!;
+    Object.defineProperty(sheet, 'offsetHeight', { value: 800 });
+    detach = attachSwipe(sheet, { onClose, grabber, reducedMotion: () => false });
+    grabber.addEventListener('click', onClick);
+  });
+  afterEach(() => {
+    detach();
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['up', [[100, 80], [100, -50]]],
+    ['sideways', [[120, 100], [250, 100]]],
+    ['up and back again', [[100, 60], [100, 100]]],
+    ['down a little', [[100, 120]]],
+  ] as [string, [number, number][]][])('a drag %s is no press of it', (_how, points) => {
+    expect(press(...points)).toBe(0);
+    vi.advanceTimersByTime(500);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a press that wanders is one; so is a key on it after a drag that no click followed', () => {
+    expect(press([102, 103])).toBe(1);
+    send('pointerdown', 100, 100);
+    send('pointermove', 100, 50);
+    send('pointerup', 100, 50);
+    vi.advanceTimersByTime(500);
+    onClick.mockClear();
+    grabber.click();
+    expect(onClick).toHaveBeenCalledOnce();
+  });
 });

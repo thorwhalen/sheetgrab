@@ -171,6 +171,37 @@ test('a long press that opens a sheet over another: the finger that goes on clos
   expect([await isOpen(page, 'panel'), await page.evaluate(() => window.reasons)]).toEqual([true, []]);
 });
 
+test('a mouse that drags the grabber up and lets go elsewhere has not pressed it; a key on it then does', { tag: '@firefox' }, async ({ page }) => {
+  await page.goto(URL);
+  await click(page, '[data-open=menu]');
+  const { top } = await box(page, '#menu');
+  await page.mouse.move(195, top + 12);
+  await page.mouse.down();
+  await page.mouse.move(195, top - 150, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect([await isOpen(page, 'menu'), await page.evaluate(() => window.reasons)]).toEqual([true, []]);
+  await page.locator('#menu [data-sheet-grabber]').press('Enter');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.reasons)).toEqual(['grabber']);
+});
+
+test('a steep drag on a slider whose thumbs take no pointer closes nothing; one beside it does', { tag: '@firefox' }, async ({ page }) => {
+  await page.goto(URL);
+  await page.evaluate(() => {
+    const thumb = (left) => `<div role="slider" tabindex="0" style="position: absolute; left: ${left}; top: 10px; width: 24px; height: 24px; pointer-events: none; background: #fff"></div>`;
+    document.querySelector('#menu .rows').insertAdjacentHTML('beforebegin', `<div id="area" style="position: relative; height: 44px; touch-action: pan-y"><div style="position: absolute; left: 0; right: 0; top: 20px; height: 4px; background: #888"></div>${thumb('20%')}${thumb('70%')}</div>`);
+  });
+  await click(page, '[data-open=menu]');
+  const steep = async (sel) => {
+    const { top, h } = await box(page, sel);
+    await swipe(page, { x: 90, y: top + h / 2 }, { x: 160, y: top + h / 2 + 120 });
+    await page.waitForTimeout(400);
+    return isOpen(page, 'menu');
+  };
+  expect([await steep('#area'), await steep('#menu .rows button')]).toEqual([true, false]);
+});
+
 test.describe('Back, where the browser sends no close request', () => {
   test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one (checkSheet tries it)');
   const visit = async (page) => {

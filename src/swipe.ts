@@ -72,10 +72,14 @@ export function ownsDrag(from: Element | null): boolean {
   return !!field && field === from!.ownerDocument.activeElement;
 }
 
+/** Whether `el` takes the finger for a slider in it: one with two thumbs often does, its thumbs taking no pointer themselves. */
+const dragsThumbs = (el: Element): boolean => [...el.children].some((c) => c.getAttribute('role') === 'slider' && getComputedStyle(c).pointerEvents === 'none');
+
 /** Whether something between `from` and the sheet takes the drag: scrolled down, or with a drag of its own. */
 function dragTaken(from: Element | null, sheet: Element): boolean {
   if (ownsDrag(from)) return true;
   for (let el = from; el; el = el.parentElement) {
+    if (el !== sheet && dragsThumbs(el)) return true;
     if (el.scrollTop > 0 || getComputedStyle(el).touchAction === 'none') return true;
     if (el === sheet) return false;
   }
@@ -219,21 +223,34 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   }
 
   // A mouse or a pen, on the grabber alone (elsewhere it selects text and presses buttons).
+  let pressed: { x: number; y: number } | null = null;
+  /** It has gone further than a press wanders, whichever way. */
   let dragged = false;
   const onDown = (e: PointerEvent): void => {
+    pressed = null;
     dragged = false;
     if (e.pointerType === 'touch' || e.button !== 0 || sliding !== undefined || !enabled(e.target as Element)) return;
     grabber?.setPointerCapture?.(e.pointerId);
+    pressed = { x: e.clientX, y: e.clientY };
     begin(e.clientX, e.clientY, e.timeStamp, e.target as Element);
   };
   const onPointerMove = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch' && move(e.clientX, e.clientY, e.timeStamp, true)) dragged = true;
+    if (e.pointerType === 'touch') return;
+    if (pressed && Math.max(Math.abs(e.clientX - pressed.x), Math.abs(e.clientY - pressed.y)) >= T.slopPx) dragged = true;
+    move(e.clientX, e.clientY, e.timeStamp, true);
   };
   const onUp = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch') end(e.timeStamp);
+    if (e.pointerType === 'touch') return;
+    pressed = null;
+    // The click that ends the drag, if there is one, comes at once: a later one is a press (or a key).
+    setTimeout(() => (dragged = false));
+    end(e.timeStamp);
   };
   const onLost = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch') cancel();
+    if (e.pointerType === 'touch') return;
+    pressed = null;
+    dragged = false;
+    cancel();
   };
   /** The click that ends a mouse's drag of the grabber is not a press of it. */
   const onClick = (e: MouseEvent): void => {
