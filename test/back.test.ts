@@ -234,3 +234,108 @@ describe('Back', () => {
   });
   const LEAVE = 20;
 });
+
+describe('dead steps, crossed the way a person was going', () => {
+  let tab: Tab;
+  let steps: Steps;
+  const close = vi.fn();
+  const settle = () => void vi.advanceTimersByTime(1_000);
+  /** Two sheets in a row, the second over the first one's step. Returns the second's release. */
+  const inARow = () => {
+    steps.open(vi.fn())();
+    return steps.open(close);
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    close.mockClear();
+    tab = new Tab();
+    tab.visit('/before');
+    tab.visit('/list');
+    steps = createSteps(tab.win);
+  });
+
+  it.each([['at once', 0], ['when each step back takes longer than the flush waits', 30]])('Back pressed by the action that closes the second of two sheets leaves, %s', (_when, ms) => {
+    tab.win.history.go = (n) => void setTimeout(() => tab.move(n), ms);
+    const release = inARow();
+    settle();
+    release();
+    tab.win.history.go(-1);
+    settle();
+    expect([tab.win.location.href, tab.at, tab.routed, close.mock.calls.length]).toEqual(['/before', 1, ['/before'], 0]);
+  });
+
+  it('and over a sheet still open, it closes that one', () => {
+    const under = vi.fn();
+    steps.open(under);
+    const release = steps.open(close);
+    release();
+    tab.win.history.go(-1);
+    settle();
+    expect([tab.win.location.href, tab.at, under.mock.calls.length, close.mock.calls.length]).toEqual(['/list', 2, 1, 0]);
+  });
+
+  it('and with nowhere to go back to, it ends on the page and not on a step', () => {
+    tab = new Tab();
+    steps = createSteps(tab.win);
+    inARow()();
+    tab.win.history.go(-1);
+    settle();
+    expect([tab.at, tab.routed]).toEqual([0, []]);
+  });
+
+  it('a place pushed over two dead steps: Back is one press, Forward returns to it, as often as asked', () => {
+    const release = inARow();
+    tab.visit('/other');
+    release();
+    settle();
+    for (let i = 0; i < 2; i++) expect([tab.press(-1), tab.at, tab.press(1)]).toEqual(['/list', 2, '/other']);
+    expect(tab.routed).toEqual(['/list', '/other', '/list', '/other']);
+  });
+
+  it('a place opened over a sheet that stayed: Forward returns to it once Back has closed the sheet', () => {
+    steps.open(close);
+    tab.visit('/other');
+    expect([tab.press(-1), close.mock.calls.length]).toEqual(['/list', 0]);
+    expect([tab.press(-1), close.mock.calls.length, tab.at]).toEqual(['/list', 1, 2]);
+    expect([tab.press(1), tab.routed]).toEqual(['/other', ['/list', '/other']]);
+  });
+
+  it('Forward to the place also after the page was loaded again on the way', () => {
+    const release = inARow();
+    tab.visit('/other');
+    release();
+    settle();
+    tab.press(-1);
+    tab.listeners = {};
+    steps = createSteps(tab.win);
+    expect(tab.press(1)).toBe('/other');
+  });
+
+  it('a new sheet takes the place that lay over the old steps away: Forward then stays', () => {
+    const release = inARow();
+    tab.visit('/other');
+    release();
+    settle();
+    tab.press(-1);
+    steps.open(close)();
+    settle();
+    expect([tab.at, tab.press(1), tab.at]).toEqual([2, '/list', 2]);
+  });
+
+  it('leaves the scroll to the browser and the router on the way back from a place; keeps it under a sheet just closed', () => {
+    const scrollTo = vi.spyOn(tab.win, 'scrollTo');
+    const release = steps.open(close);
+    tab.visit('/other');
+    release();
+    tab.win.scrollY = 700;
+    settle();
+    // As browsers do: the scroll is put back after the event.
+    const move = tab.move.bind(tab);
+    tab.move = (n) => (move(n), void (tab.win.scrollY = tab.win.location.href === '/list' ? 60 : 700));
+    expect([tab.press(-1), tab.win.scrollY, scrollTo.mock.calls]).toEqual(['/list', 60, []]);
+    tab.win.scrollY = 900;
+    steps.open(close)();
+    settle();
+    expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ top: 700 }));
+  });
+});

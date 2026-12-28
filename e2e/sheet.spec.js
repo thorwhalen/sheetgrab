@@ -285,4 +285,60 @@ test.describe('Back, where the browser sends no close request', () => {
     await back(page);
     expect(await search(page)).toBe('');
   });
+
+  /** Two sheets in a row, the second opened before the first one's step is taken off; then `act`, with the second's close. */
+  const inARow = (page, act) => page.evaluate(async (act) => {
+    const { attachSheet } = await import('/dist/index.js');
+    const sheet = () => {
+      const el = document.body.appendChild(document.createElement('dialog'));
+      el.showModal();
+      const { detach } = attachSheet(el, { onClose: () => close() });
+      const close = () => { detach(); el.remove(); };
+      return close;
+    };
+    sheet()();
+    const close = sheet();
+    await new Promise((r) => setTimeout(r, 200));
+    if (act === 'back') { close(); history.back(); }
+    else { history.pushState(null, '', '?view=other'); dispatchEvent(new PopStateEvent('popstate')); close(); }
+    await new Promise((r) => setTimeout(r, 300));
+  }, act);
+
+  test('an action that closes the second of two sheets and goes back leaves the page', async ({ page }) => {
+    await visit(page);
+    await inARow(page, 'back');
+    expect([await search(page), await page.locator('#route').textContent()]).toEqual(['', 'home']);
+  });
+
+  test('a place opened over two forgotten steps: Back is one press, Forward returns to it', async ({ page }) => {
+    await visit(page);
+    await inARow(page, 'push');
+    for (let i = 0; i < 2; i++) {
+      await back(page);
+      expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=list', '?view=list']);
+      await page.evaluate(() => history.forward());
+      await page.waitForTimeout(300);
+      expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=other', '?view=other']);
+    }
+  });
+
+  for (const restores of ['browser', 'router']) {
+    test(`Back to a list left from a sheet: it is scrolled where it was, by the ${restores}`, async ({ page }) => {
+      await visit(page);
+      await page.evaluate((restores) => {
+        if (restores === 'router') {
+          history.scrollRestoration = 'manual';
+          addEventListener('popstate', () => requestAnimationFrame(() => scrollTo(0, 60)));
+        }
+        scrollTo(0, 60);
+      }, restores);
+      await click(page, '[data-open=menu]');
+      await click(page, '#goes');
+      await page.waitForTimeout(200);
+      await page.evaluate(() => scrollTo(0, 700));
+      await page.waitForTimeout(100);
+      await back(page);
+      expect([await search(page), await page.evaluate(() => scrollY)]).toEqual(['?view=list', 60]);
+    });
+  }
 });

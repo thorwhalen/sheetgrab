@@ -24,6 +24,16 @@ The panel now does what a sheet looks like it does:
 
 `attachSheet` draws the grabber itself, so a grabber exists only where the swipe works. The look, the content and the focus stay yours.
 
+## Back in Safari and Firefox
+
+There an open sheet holds one history entry, a step. A step is not a place, and nobody is left standing on one:
+
+- **Back** closes the open sheet. With no sheet to close it goes on, over every step left behind, to where the page had come from.
+- **Forward** onto a step left behind goes on to the page that was opened over it, or stays where it was when there is none.
+- **The scroll** stays put when a sheet closes under a page that stays. On the way back from another page it is left to the browser, or to your router.
+
+So an action in a sheet may close it and call `history.back()`, or push a page, in either order.
+
 ## A panel that is not a `<dialog>`
 
 Pass the element behind it. Everything beside the panel is made `inert` while it is open.
