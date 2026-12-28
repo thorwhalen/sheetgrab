@@ -136,7 +136,7 @@ describe('what is drawn beside an open sheet after it opened', () => {
   const tall = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
   const add = (html: string, to: Element = document.body): Element => (to.insertAdjacentHTML('beforeend', html), to.lastElementChild!);
   /** Whether each is inert, once the page has settled. */
-  const inert = async (...els: Element[]) => (await new Promise((r) => setTimeout(r)), els.map((el) => el.hasAttribute('inert')));
+  const inert = async (...els: Element[]) => (await new Promise((r) => requestAnimationFrame(() => setTimeout(r))), els.map((el) => el.hasAttribute('inert')));
   let panel: HTMLElement;
   beforeEach(() => {
     tall.mockImplementation(function (this: HTMLElement) { return { height: this.textContent ? 20 : 0, width: 300 } as DOMRect; });
@@ -173,6 +173,19 @@ describe('what is drawn beside an open sheet after it opened', () => {
     main.removeAttribute('inert');
     document.body.append(main);
     expect(await inert(main)).toEqual([false]);
+    s.detach();
+  });
+
+  it('a toast that came over one sheet is live again once a second one has closed; a line under both never is', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<section id="q">second</section>');
+    const options = { onClose: () => undefined, enabled: () => true };
+    const s = attachSheet(panel, options);
+    const late = [add('<div style="position: fixed">undo</div>'), add('<p>not saved</p>')];
+    expect(await inert(...late)).toEqual([false, true]);
+    const second = attachSheet(document.getElementById('q')!, options);
+    expect(await inert(...late)).toEqual([true, true]);
+    second.detach();
+    expect(await inert(...late)).toEqual([false, true]);
     s.detach();
   });
 

@@ -259,6 +259,7 @@ test('a line drawn on the page behind an open sheet cannot be reached with Tab; 
     document.body.insertAdjacentHTML('beforeend', '<p>not saved <button id="again">try again</button></p>');
     document.body.insertAdjacentHTML('beforeend', '<div style="position: fixed; bottom: 0; z-index: 9"><button id="item">a menu item</button></div>');
   });
+  await page.waitForTimeout(100);
   const reached = new Set();
   for (let i = 0; i < 16; i++) {
     // Safari's Tab passes buttons over.
@@ -268,38 +269,70 @@ test('a line drawn on the page behind an open sheet cannot be reached with Tab; 
   expect([reached.has('again'), reached.has('item')]).toEqual([false, true]);
 });
 
-/** What a page may draw beside an open sheet, and whether it lies under it. */
+/** What a page may draw beside an open sheet, and whether it is made inert. What floats never is, wherever it stands as it comes in. */
+const [button, away] = ['<button>x</button>', 'position: absolute; width: 1px; height: 1px; overflow: hidden'];
 const LATE = {
-  'a line on the page': ['<p>x</p>', true],
-  'one off the screen': ['<p style="margin-top: 2000px">x</p>', true],
-  'a chip the backdrop covers': ['<i style="position: absolute; top: 20px; left: 20px; z-index: -1">x</i>', true],
-  'one fixed under it, in an empty wrapper': ['<div><i style="position: fixed; top: 20px; left: 20px; z-index: -1">x</i></div>', true],
-  'a line in a wrapper without a box': ['<div style="display: contents"><p>x</p></div>', true],
-  'a menu': ['<i style="position: absolute; top: 20px; left: 20px; z-index: 9">x</i>', false],
-  'one still to be placed': ['<i style="position: fixed; top: 20px; left: 20px; visibility: hidden">x</i>', false],
-  'one on its way in': ['<i style="position: fixed; bottom: -90px; left: 20px; z-index: 9">x</i>', false],
-  'a toast whose region lets the pointer through': ['<div style="position: fixed; bottom: 20px; width: 300px; padding: 40px; z-index: 9; pointer-events: none"><b style="pointer-events: auto">x</b></div>', false],
-  'a bar over the page': ['<div style="position: sticky; bottom: 0; z-index: 99">x</div>', false],
-  'a line raised over it': ['<p style="position: relative; z-index: 99">x</p>', false],
+  'a line on the page': [`<p>${button}</p>`, true],
+  'one off the screen': [`<p style="margin-top: 2000px">${button}</p>`, true],
+  'a line in a wrapper without a box': [`<div style="display: contents"><p>${button}</p></div>`, true],
+  'a menu': [`<div style="position: absolute; top: 20px; left: 20px; z-index: 9">${button}</div>`, false],
+  'one in a wrapper of its own': [`<div><div style="position: fixed; top: 20px; left: 20px; z-index: 9">${button}</div></div>`, false],
+  'one still to be placed': [`<div style="position: fixed; top: 20px; left: 20px; visibility: hidden">${button}</div>`, false],
+  'one still to be raised over the backdrop': [`<div style="position: fixed; top: 20px; left: 20px">${button}</div>`, false],
+  'one still clipped away': [`<div style="position: fixed; top: 20px; left: 20px; z-index: 9; clip-path: inset(0 0 100% 0)">${button}</div>`, false],
+  'one on its way in': [`<div style="position: fixed; bottom: -90px; left: 20px; z-index: 9">${button}</div>`, false],
+  'a bar that grows': [`<div style="position: fixed; bottom: 0; left: 0; width: 100%; height: 0; overflow: hidden; z-index: 9"><p>saved ${button}</p></div>`, false],
+  'a toast after a heading for screen readers': [`<div><h2 style="${away}">News</h2><div style="position: fixed; bottom: 20px; z-index: 9">${button}</div></div>`, false],
+  'a toast whose region lets the pointer through': [`<div style="position: sticky; bottom: 0; z-index: 9; pointer-events: none"><b style="pointer-events: auto">${button}</b></div>`, false],
+  'a line raised over the page': [`<p style="position: relative; z-index: 99">${button}</p>`, false],
   'an empty place': ['<div></div>', false],
 };
-test('what is drawn beside an open sheet is inert when it lies under it, and only then', { tag: '@firefox' }, async ({ page }) => {
+test('what is drawn beside an open sheet is inert when it lies on the page under it; what floats is not', { tag: '@firefox' }, async ({ page }) => {
   await page.goto(URL);
   const seen = await page.evaluate(async (late) => {
+    const { attachSheet } = await import('/dist/index.js');
+    const settled = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    const bare = document.body.appendChild(Object.assign(document.createElement('section'), { className: 'panel', textContent: 'bare' }));
+    const [backdrop, frame] = [document.createElement('div'), document.createElement('div')];
+    backdrop.style.cssText = 'position: fixed; inset: 0; z-index: 5';
+    frame.style.cssText = 'position: fixed; inset: 0; z-index: 6; pointer-events: none';
     const seen = {};
-    for (const [name, [html]] of Object.entries(late)) {
-      document.querySelector('[data-open=panel]').click();
-      document.body.insertAdjacentHTML('beforeend', html);
-      const el = document.body.lastElementChild;
-      await new Promise((r) => setTimeout(r));
-      seen[name] = el.inert;
-      document.querySelector('#panel [data-sheet-grabber]').click();
-      if (el.inert) seen[name] = 'still inert after';
-      el.remove();
+    const look = async (name, to, el) => {
+      to.append(el);
+      await settled();
+      return (seen[name] = el.inert);
+    };
+    const make = (html) => Object.assign(document.createElement('div'), { innerHTML: html }).firstElementChild;
+    for (const [kind, options] of [['', { backdrop }], ['no backdrop: ', {}]]) {
+      if (options.backdrop) document.body.append(backdrop);
+      for (const [name, [html]] of Object.entries(late)) {
+        const sheet = attachSheet(bare, { ...options, onClose() {} });
+        const el = make(html);
+        await look(kind + name, document.body, el);
+        sheet.detach();
+        if (el.inert) seen[kind + name] = 'still inert after';
+        el.remove();
+      }
+      backdrop.remove();
     }
+    // Styled by the page only after it is drawn.
+    const sheet = attachSheet(bare, { onClose() {} });
+    const menu = make('<div><button>x</button></div>');
+    const styled = look('styled a moment later', document.body, menu);
+    for (let i = 0; i < 5; i++) await null;
+    menu.style.position = 'fixed';
+    await styled;
+    sheet.detach();
+    // In a frame that floats, beside the panel.
+    document.body.append(backdrop, frame);
+    frame.append(bare);
+    const framed = attachSheet(bare, { backdrop, onClose() {} });
+    await look('a line in the frame of the sheet', frame, make('<p style="pointer-events: auto"><button>x</button></p>'));
+    framed.detach();
     return seen;
   }, LATE);
-  expect(seen).toEqual(Object.fromEntries(Object.entries(LATE).map(([name, [, under]]) => [name, under])));
+  const rows = Object.entries(LATE).map(([name, [, inert]]) => [name, inert]);
+  expect(seen).toEqual({ ...Object.fromEntries(rows), ...Object.fromEntries(rows.map(([name, inert]) => [`no backdrop: ${name}`, inert])), 'styled a moment later': false, 'a line in the frame of the sheet': false });
 });
 
 test.describe('Back, where the browser sends no close request', () => {

@@ -116,16 +116,15 @@ function isModal(el: Element): boolean {
 const open: Open[] = [];
 let quieted: Element[] = [];
 let newcomers: MutationObserver | null = null;
+/** What the page drew late and was left live, and the sheet it was drawn over: live again once a sheet over that one has closed. */
+const onTopOf = new WeakMap<Element, Open>();
 
 /**
- * Whether what the page has just drawn lies under the open sheets (`live`). A control wrongly made inert is
- * dead, one wrongly left live can only be reached unseen: so only what surely lies under them counts.
- *
- * What is seen on top, over a backdrop, does not; what a sheet or its backdrop covers does. Where a look
- * does not tell (off the screen, not visible yet, letting the pointer through), what takes room in the page
- * lies under, and what floats (a menu, a toast) does not. What has no box yet is let be.
+ * Whether what the page has just drawn surely lies under the open sheets: it takes room in the page, and no
+ * look finds it on top. A control wrongly made inert is dead, one wrongly left live can only be reached unseen:
+ * so what floats (a menu, a toast) is left live, wherever it stands as it comes in, and what has no box yet too.
  */
-function liesUnder(el: Element, live: HTMLElement[], backdrop: boolean): boolean {
+function liesUnder(el: Element, backdrop: boolean): boolean {
   const area = (e: Element): boolean => {
     const { width, height } = e.getBoundingClientRect();
     return width > 0 && height > 0;
@@ -133,12 +132,13 @@ function liesUnder(el: Element, live: HTMLElement[], backdrop: boolean): boolean
   // A portal's own element is often empty: what is drawn in it tells.
   const drawn = area(el) ? el : [...el.querySelectorAll('*')].find(area);
   if (!drawn) return false;
+  for (let e: Element | null = drawn; e && el.contains(e); e = e.parentElement) {
+    const { position, zIndex } = getComputedStyle(e);
+    if (/^(fixed|absolute|sticky)$/.test(position) || /\d/.test(zIndex)) return false;
+  }
+  // Drawn beside the panel in a frame of their own, say.
   const { left, top, width, height } = drawn.getBoundingClientRect();
-  const hit = document.elementFromPoint?.(left + width / 2, top + height / 2) ?? null;
-  if (backdrop && el.contains(hit)) return false;
-  const { position, pointerEvents, visibility } = getComputedStyle(drawn);
-  if (!/^(fixed|absolute)$/.test(position)) return true;
-  return pointerEvents !== 'none' && visibility === 'visible' && live.some((l) => l.contains(hit));
+  return !(backdrop && el.contains(document.elementFromPoint?.(left + width / 2, top + height / 2) ?? null));
 }
 
 /**
@@ -153,8 +153,9 @@ function quiet(): void {
   if (first < 0) return;
   const live = open.slice(first).flatMap((o) => (o.backdrop ? [o.panel, o.backdrop] : [o.panel]));
   const backdrop = open.slice(first).some((o) => o.backdrop);
+  const top = open[first]!;
   const hush = (el: Element): void => {
-    if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) return;
+    if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || onTopOf.get(el) === top || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) return;
     if (live.some((l) => el.contains(l))) return walk(el);
     el.setAttribute('inert', '');
     quieted.push(el);
@@ -163,8 +164,16 @@ function quiet(): void {
     // One that was only moved stays as it was: the host may have made it live again.
     const moved = new Set(changes.flatMap((c) => [...c.removedNodes]));
     const added = new Set(changes.flatMap((c) => [...c.addedNodes]));
-    // All the looking first: each change made between two looks would lay the page out again.
-    [...added].filter((el): el is Element => el instanceof Element && el.isConnected && !moved.has(el) && liesUnder(el, live, backdrop)).forEach(hush);
+    const late = [...added].filter((el): el is Element => el instanceof Element && !moved.has(el));
+    const observer = newcomers;
+    // A frame later, when the page has styled and placed what it drew.
+    requestAnimationFrame(() => {
+      if (newcomers !== observer) return;
+      // All the looking first: each change made between two looks would lay the page out again.
+      const under = new Set(late.filter((el) => el.isConnected && liesUnder(el, backdrop)));
+      for (const el of late) if (under.has(el)) hush(el);
+      else onTopOf.set(el, top);
+    });
   });
   const walk = (parent: Element): void => {
     newcomers!.observe(parent, { childList: true });
