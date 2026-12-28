@@ -116,12 +116,6 @@ function isModal(el: Element): boolean {
 const open: Open[] = [];
 let quieted: Element[] = [];
 let newcomers: MutationObserver | null = null;
-/** What the page drew late and is not looked at yet, whichever sheets open or close meanwhile. */
-const pending = new Set<Element>();
-/** Look at what was drawn, with the sheets open now; none when they make nothing inert. */
-let judge: ((late: Element[]) => void) | null = null;
-/** What the page drew late and was left live, and the panels it was drawn over: live over each of them, also once the topmost has closed. */
-const onTopOf = new WeakMap<Element, Element[]>();
 
 /**
  * Whether what the page has just drawn surely lies under the open sheets: it takes room in the page, and no
@@ -130,7 +124,11 @@ const onTopOf = new WeakMap<Element, Element[]>();
  */
 function liesUnder(el: Element, backdrop: boolean): boolean {
   const within = [...el.querySelectorAll('*')];
-  if (within.some((e) => getComputedStyle(e).position === 'fixed')) return false;
+  const floats = (e: Element): boolean => {
+    const { position, zIndex } = getComputedStyle(e);
+    return position === 'fixed' || position === 'sticky' || /\d/.test(zIndex);
+  };
+  if (within.some(floats)) return false;
   const area = (e: Element): boolean => {
     const { width, height } = e.getBoundingClientRect();
     return width > 0 && height > 0;
@@ -138,27 +136,10 @@ function liesUnder(el: Element, backdrop: boolean): boolean {
   // A portal's own element is often empty: what is drawn in it tells.
   const drawn = area(el) ? el : within.find(area);
   if (!drawn) return false;
-  for (let e: Element | null = drawn; e && el.contains(e); e = e.parentElement) {
-    const { position, zIndex } = getComputedStyle(e);
-    if (/^(fixed|absolute|sticky)$/.test(position) || /\d/.test(zIndex)) return false;
-  }
+  for (let e: Element | null = drawn; e && el.contains(e); e = e.parentElement) if (floats(e) || getComputedStyle(e).position === 'absolute') return false;
   // Drawn beside the panel in a frame of their own, say.
   const { left, top, width, height } = drawn.getBoundingClientRect();
   return !(backdrop && el.contains(document.elementFromPoint?.(left + width / 2, top + height / 2) ?? null));
-}
-
-/** Note what the page has drawn, to be looked at a frame later, when it has styled and placed it. */
-function noteDrawn(changes: MutationRecord[]): void {
-  // One that was only moved stays as it was: the host may have made it live again.
-  const moved = new Set(changes.flatMap((c) => [...c.removedNodes]));
-  const waiting = pending.size > 0;
-  for (const { addedNodes } of changes) for (const el of addedNodes) if (el instanceof Element && !moved.has(el)) pending.add(el);
-  if (waiting || pending.size === 0) return;
-  requestAnimationFrame(() => {
-    const late = [...pending].filter((el) => el.isConnected);
-    pending.clear();
-    judge?.(late);
-  });
 }
 
 /**
@@ -166,31 +147,32 @@ function noteDrawn(changes: MutationRecord[]): void {
  * and what the page draws beside them later, if it lies under them.
  */
 function quiet(): void {
-  noteDrawn(newcomers?.takeRecords() ?? []);
   newcomers?.disconnect();
   newcomers = null;
-  judge = null;
   for (const el of quieted.splice(0)) el.removeAttribute('inert');
   const first = open.map((o) => o.inert).lastIndexOf(true);
   if (first < 0) return;
   const live = open.slice(first).flatMap((o) => (o.backdrop ? [o.panel, o.backdrop] : [o.panel]));
   const backdrop = open.slice(first).some((o) => o.backdrop);
-  const { panel } = open[first]!;
   const hush = (el: Element): void => {
-    if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || pending.has(el) || onTopOf.get(el)?.includes(panel) || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) return;
+    if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) return;
     if (live.some((l) => el.contains(l))) return walk(el);
     el.setAttribute('inert', '');
     quieted.push(el);
   };
-  judge = (late) => {
-    // All the looking first: each change made between two looks would lay the page out again.
-    const under = new Set(late.filter((el) => liesUnder(el, backdrop)));
-    for (const el of late) {
-      if (under.has(el)) onTopOf.delete(el), hush(el);
-      else onTopOf.set(el, open.map((o) => o.panel));
-    }
-  };
-  newcomers = new MutationObserver(noteDrawn);
+  const observer = new MutationObserver((changes) => {
+    // One that was only moved stays as it was: the host may have made it live again.
+    const moved = new Set(changes.flatMap((c) => [...c.removedNodes]));
+    const added = new Set(changes.flatMap((c) => [...c.addedNodes]));
+    // A frame later, when the page has styled and placed what it drew. Once another sheet has opened or closed, that has settled it.
+    requestAnimationFrame(() => {
+      if (newcomers !== observer) return;
+      const late = [...added].filter((el): el is Element => el instanceof Element && el.isConnected && !moved.has(el) && !live.some((l) => l.contains(el)));
+      // All the looking first: each change made between two looks would lay the page out again.
+      late.filter((el) => liesUnder(el, backdrop)).forEach(hush);
+    });
+  });
+  newcomers = observer;
   const walk = (parent: Element): void => {
     newcomers!.observe(parent, { childList: true });
     for (const el of parent.children) hush(el);
