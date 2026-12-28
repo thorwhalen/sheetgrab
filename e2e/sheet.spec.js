@@ -151,6 +151,26 @@ test('a swipe on a sheet inside another closes only that one, then one on the ou
   expect(await isOpen(page, 'outer')).toBe(false);
 });
 
+test('a long press that opens a sheet over another: the finger that goes on closes neither', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'needs a real finger');
+  await page.goto(URL);
+  await click(page, '[data-open=panel]');
+  await page.evaluate(async () => {
+    const { attachSheet } = await import('/dist/index.js');
+    const el = Object.assign(document.createElement('div'), { id: 'over', className: 'panel', innerHTML: 'over' });
+    document.getElementById('panel').addEventListener('touchstart', () => setTimeout(() => { document.body.append(el); attachSheet(el, { onClose() {} }); }, 50), { once: true });
+  });
+  const { top } = await box(page, '#panel');
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 195, y }] : [] });
+  await touch('touchStart', top + 60);
+  await page.waitForTimeout(150);
+  for (let i = 1; i <= 10; i++) { await touch('touchMove', top + 60 + 15 * i); await page.waitForTimeout(16); }
+  await touch('touchEnd');
+  await page.waitForTimeout(400);
+  expect([await isOpen(page, 'panel'), await page.evaluate(() => window.reasons)]).toEqual([true, []]);
+});
+
 test.describe('Back, where the browser sends no close request', () => {
   test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one (checkSheet tries it)');
   const visit = async (page) => {

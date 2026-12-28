@@ -101,6 +101,8 @@ interface Open {
   panel: HTMLElement;
   backdrop: HTMLElement | null;
   inert: boolean;
+  /** Nothing else on the page takes input: made inert, or by the browser for a modal dialog. */
+  alone: boolean;
 }
 /** The open sheets, the top one last. */
 const open: Open[] = [];
@@ -159,7 +161,8 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
     if (attached) onClose(reason);
   };
 
-  const entry: Open = { panel, backdrop, inert: options.inert ?? !modal };
+  const inert = options.inert ?? !modal;
+  const entry: Open = { panel, backdrop, inert, alone: inert || modal };
   open.push(entry);
   panel.setAttribute(SHEET_ATTR, '');
   const overscroll = panel.style.overscrollBehavior;
@@ -190,9 +193,11 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
   };
   measure();
   on(window, 'resize', measure);
-  // A touch on a sheet drawn inside this one, or on its backdrop, comes here too: it is that sheet's.
-  const holdsAnother = (): boolean => open.some((o) => o.panel !== panel && panel.contains(o.panel));
-  undo.push(attachSwipe(panel, { onClose: () => close('swipe'), enabled: () => sheet && !holdsAnother(), grabber: grabber.el, ...(reducedMotion && { reducedMotion }), ...(tuning && { tuning }) }));
+  /** Opened after this one or drawn inside it, whichever was attached first. */
+  const over = (o: Open): boolean => !o.panel.contains(panel) && (panel.contains(o.panel) || open.indexOf(o) > open.indexOf(entry));
+  /** A drag on a sheet drawn inside this one, or on its backdrop, comes here too: it is that sheet's. So is any drag while a sheet over this one takes all the input (a long press opened it, and the finger went on). */
+  const mine = (on: Element): boolean => !open.some((o) => over(o) && (o.alone || [o.panel, o.backdrop].some((el) => el?.contains(on) && !el.contains(panel))));
+  undo.push(attachSwipe(panel, { onClose: () => close('swipe'), enabled: (on) => sheet && mine(on), grabber: grabber.el, ...(reducedMotion && { reducedMotion }), ...(tuning && { tuning }) }));
   if (grabber.el instanceof HTMLButtonElement) on(grabber.el, 'click', () => close('grabber'));
 
   quiet();
