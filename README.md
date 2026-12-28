@@ -26,7 +26,7 @@ The panel now does what a sheet looks like it does:
 
 ## A panel that is not a `<dialog>`
 
-Pass the element behind it. Everything beside the panel is made `inert` while it is open.
+Pass the element behind it. Everything beside the panel is made `inert` while it is open, and so is what the page draws behind it later. A menu or a toast drawn over it stays live.
 
 ```js
 attachSheet(panel, { backdrop: scrim, onClose });

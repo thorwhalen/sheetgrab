@@ -115,22 +115,73 @@ function isModal(el: Element): boolean {
 /** The open sheets, the top one last. */
 const open: Open[] = [];
 let quieted: Element[] = [];
+let newcomers: MutationObserver | null = null;
 
-/** Make inert everything but the open sheets from the topmost that asks for it up, and their backdrops. */
+/**
+ * Whether what the page has just drawn surely lies under the open sheets: it takes room in the page, and no
+ * look finds it on top. A control wrongly made inert is dead, one wrongly left live can only be reached unseen:
+ * so what floats (a menu, a toast) is left live, wherever it stands as it comes in, and what has no box yet too.
+ */
+function liesUnder(el: Element, backdrop: boolean): boolean {
+  const within = [...el.querySelectorAll('*')];
+  // A custom element may float in its shadow root, where a look does not reach.
+  const floats = (e: Element): boolean => {
+    const { position, zIndex } = getComputedStyle(e);
+    return /^(fixed|sticky|absolute)$/.test(position) || /\d/.test(zIndex) || e.localName.includes('-') || !!e.shadowRoot;
+  };
+  if (within.some(floats)) return false;
+  const area = (e: Element): boolean => {
+    const { width, height } = e.getBoundingClientRect();
+    return width > 0 && height > 0;
+  };
+  // A portal's own element is often empty: what is drawn in it tells.
+  const drawn = area(el) ? el : within.find(area);
+  if (!drawn) return false;
+  for (let e: Element | null = drawn; e && el.contains(e); e = e.parentElement) if (floats(e)) return false;
+  // Drawn beside the panel in a frame of their own, say.
+  const { left, top, width, height } = drawn.getBoundingClientRect();
+  return !(backdrop && el.contains(document.elementFromPoint?.(left + width / 2, top + height / 2) ?? null));
+}
+
+/**
+ * Make inert everything but the open sheets from the topmost that asks for it up, and their backdrops;
+ * and what the page draws beside them later, if it lies under them.
+ */
 function quiet(): void {
+  newcomers?.disconnect();
+  newcomers = null;
   for (const el of quieted.splice(0)) el.removeAttribute('inert');
   const first = open.map((o) => o.inert).lastIndexOf(true);
   if (first < 0) return;
   const live = open.slice(first).flatMap((o) => (o.backdrop ? [o.panel, o.backdrop] : [o.panel]));
-  const walk = (parent: Element): void => {
-    for (const el of parent.children) {
-      if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) continue;
-      if (live.some((l) => el.contains(l))) walk(el);
-      else {
-        el.setAttribute('inert', '');
-        quieted.push(el);
-      }
+  const backdrop = open.slice(first).some((o) => o.backdrop);
+  const hush = (el: Element): void => {
+    if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) return;
+    if (live.some((l) => el.contains(l))) return walk(el);
+    el.setAttribute('inert', '');
+    quieted.push(el);
+  };
+  const observer = new MutationObserver((changes) => {
+    // One that was only moved stays as it was: the host may have made it live again.
+    const moved = new Set(changes.flatMap((c) => [...c.removedNodes]));
+    // Moved into a sheet, or taken away: not ours to keep inert.
+    for (const el of quieted.filter((q) => moved.has(q) && (!q.isConnected || live.some((l) => l.contains(q))))) {
+      el.removeAttribute('inert');
+      quieted.splice(quieted.indexOf(el), 1);
     }
+    const added = new Set(changes.flatMap((c) => [...c.addedNodes]));
+    // A frame later, when the page has styled and placed what it drew. Once another sheet has opened or closed, that has settled it.
+    requestAnimationFrame(() => {
+      if (newcomers !== observer) return;
+      const late = [...added].filter((el): el is Element => el instanceof Element && el.isConnected && !moved.has(el) && !live.some((l) => l.contains(el)));
+      // All the looking first: each change made between two looks would lay the page out again.
+      late.filter((el) => liesUnder(el, backdrop)).forEach(hush);
+    });
+  });
+  newcomers = observer;
+  const walk = (parent: Element): void => {
+    newcomers!.observe(parent, { childList: true });
+    for (const el of parent.children) hush(el);
   };
   walk(document.body);
 }

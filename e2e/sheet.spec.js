@@ -252,6 +252,99 @@ test('a steep drag on a slider whose thumbs take no pointer closes nothing; one 
   expect([await steep('#area'), await steep('#menu .rows button')]).toEqual([true, false]);
 });
 
+test('a line drawn on the page behind an open sheet cannot be reached with Tab; a menu drawn over it can', { tag: '@firefox' }, async ({ page, browserName }) => {
+  await page.goto(URL);
+  await click(page, '[data-open=panel]');
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', '<p>not saved <button id="again">try again</button></p>');
+    document.body.insertAdjacentHTML('beforeend', '<div style="position: fixed; bottom: 0; z-index: 9"><button id="item">a menu item</button></div>');
+  });
+  await page.waitForTimeout(100);
+  const reached = new Set();
+  for (let i = 0; i < 16; i++) {
+    // Safari's Tab passes buttons over.
+    await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
+    reached.add(await page.evaluate(() => document.activeElement.id));
+  }
+  expect([reached.has('again'), reached.has('item')]).toEqual([false, true]);
+});
+
+/** What a page may draw beside an open sheet, and whether it is made inert. What floats never is, wherever it stands as it comes in. */
+const [button, away] = ['<button>x</button>', 'position: absolute; width: 1px; height: 1px; overflow: hidden'];
+const LATE = {
+  'a line on the page': [`<p>${button}</p>`, true],
+  'one off the screen': [`<p style="margin-top: 2000px">${button}</p>`, true],
+  'a line in a wrapper without a box': [`<div style="display: contents"><p>${button}</p></div>`, true],
+  'a menu': [`<div style="position: absolute; top: 20px; left: 20px; z-index: 9">${button}</div>`, false],
+  'one in a wrapper of its own': [`<div><div style="position: fixed; top: 20px; left: 20px; z-index: 9">${button}</div></div>`, false],
+  'one in a wrapper with room of its own': [`<div style="padding: 8px"><span>saved</span><div style="position: fixed; top: 20px; left: 20px; z-index: 9">${button}</div></div>`, false],
+  'one raised over a line that holds it': [`<div style="position: relative; padding: 8px">saved<div style="position: absolute; bottom: 0; z-index: 9">${button}</div></div>`, false],
+  'one that floats without a z-index': [`<div style="padding: 8px">saved<div style="position: absolute; top: 20px; left: 20px">${button}</div></div>`, false],
+  'one that floats in a shadow root, on its way in': ['<x-toast><button>x</button></x-toast>', false],
+  'one still to be placed': [`<div style="position: fixed; top: 20px; left: 20px; visibility: hidden">${button}</div>`, false],
+  'one still to be raised over the backdrop': [`<div style="position: fixed; top: 20px; left: 20px">${button}</div>`, false],
+  'one still clipped away': [`<div style="position: fixed; top: 20px; left: 20px; z-index: 9; clip-path: inset(0 0 100% 0)">${button}</div>`, false],
+  'one on its way in': [`<div style="position: fixed; bottom: -90px; left: 20px; z-index: 9">${button}</div>`, false],
+  'a bar that grows': [`<div style="position: fixed; bottom: 0; left: 0; width: 100%; height: 0; overflow: hidden; z-index: 9"><p>saved ${button}</p></div>`, false],
+  'a toast after a heading for screen readers': [`<div><h2 style="${away}">News</h2><div style="position: fixed; bottom: 20px; z-index: 9">${button}</div></div>`, false],
+  'a toast whose region lets the pointer through': [`<div style="position: sticky; bottom: 0; z-index: 9; pointer-events: none"><b style="pointer-events: auto">${button}</b></div>`, false],
+  'a line raised over the page': [`<p style="position: relative; z-index: 99">${button}</p>`, false],
+  'an empty place': ['<div></div>', false],
+};
+test('what is drawn beside an open sheet is inert when it lies on the page under it; what floats is not', { tag: '@firefox' }, async ({ page }) => {
+  await page.goto(URL);
+  const seen = await page.evaluate(async (late) => {
+    const { attachSheet } = await import('/dist/index.js');
+    customElements.define('x-toast', class extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: 'closed' }).innerHTML = '<div style="position: fixed; top: -90px; z-index: 9"><slot></slot></div>';
+      }
+    });
+    const settled = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    const bare = document.body.appendChild(Object.assign(document.createElement('section'), { className: 'panel', textContent: 'bare' }));
+    const [backdrop, frame] = [document.createElement('div'), document.createElement('div')];
+    backdrop.style.cssText = 'position: fixed; inset: 0; z-index: 5';
+    frame.style.cssText = 'position: fixed; inset: 0; z-index: 6; pointer-events: none';
+    const seen = {};
+    const look = async (name, to, el) => {
+      to.append(el);
+      await settled();
+      return (seen[name] = el.inert);
+    };
+    const make = (html) => Object.assign(document.createElement('div'), { innerHTML: html }).firstElementChild;
+    for (const [kind, options] of [['', { backdrop }], ['no backdrop: ', {}]]) {
+      if (options.backdrop) document.body.append(backdrop);
+      for (const [name, [html]] of Object.entries(late)) {
+        const sheet = attachSheet(bare, { ...options, onClose() {} });
+        const el = make(html);
+        await look(kind + name, document.body, el);
+        sheet.detach();
+        if (el.inert) seen[kind + name] = 'still inert after';
+        el.remove();
+      }
+      backdrop.remove();
+    }
+    // Styled by the page only after it is drawn.
+    const sheet = attachSheet(bare, { onClose() {} });
+    const menu = make('<div><button>x</button></div>');
+    const styled = look('styled a moment later', document.body, menu);
+    for (let i = 0; i < 5; i++) await null;
+    menu.style.position = 'fixed';
+    await styled;
+    sheet.detach();
+    // In a frame that floats, beside the panel.
+    document.body.append(backdrop, frame);
+    frame.append(bare);
+    const framed = attachSheet(bare, { backdrop, onClose() {} });
+    await look('a line in the frame of the sheet', frame, make('<p style="pointer-events: auto"><button>x</button></p>'));
+    framed.detach();
+    return seen;
+  }, LATE);
+  const rows = Object.entries(LATE).map(([name, [, inert]]) => [name, inert]);
+  expect(seen).toEqual({ ...Object.fromEntries(rows), ...Object.fromEntries(rows.map(([name, inert]) => [`no backdrop: ${name}`, inert])), 'styled a moment later': false, 'a line in the frame of the sheet': false });
+});
+
 test.describe('Back, where the browser sends no close request', () => {
   test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one (checkSheet tries it)');
   const visit = async (page) => {
