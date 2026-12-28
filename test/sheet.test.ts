@@ -193,6 +193,13 @@ describe('what is drawn beside an open sheet after it opened', () => {
     expect(await inert(row, gone)).toEqual([false, false]);
     document.body.append(gone);
     expect(await inert(gone)).toEqual([true]);
+    // Also when that comes later.
+    panel.append(gone);
+    expect(await inert(gone)).toEqual([false]);
+    document.body.append(row);
+    expect(await inert(row)).toEqual([true]);
+    row.remove();
+    expect(await inert(row)).toEqual([false]);
     s.detach();
   });
 

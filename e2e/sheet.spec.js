@@ -279,6 +279,8 @@ const LATE = {
   'one in a wrapper of its own': [`<div><div style="position: fixed; top: 20px; left: 20px; z-index: 9">${button}</div></div>`, false],
   'one in a wrapper with room of its own': [`<div style="padding: 8px"><span>saved</span><div style="position: fixed; top: 20px; left: 20px; z-index: 9">${button}</div></div>`, false],
   'one raised over a line that holds it': [`<div style="position: relative; padding: 8px">saved<div style="position: absolute; bottom: 0; z-index: 9">${button}</div></div>`, false],
+  'one that floats without a z-index': [`<div style="padding: 8px">saved<div style="position: absolute; top: 20px; left: 20px">${button}</div></div>`, false],
+  'one that floats in a shadow root, on its way in': ['<x-toast><button>x</button></x-toast>', false],
   'one still to be placed': [`<div style="position: fixed; top: 20px; left: 20px; visibility: hidden">${button}</div>`, false],
   'one still to be raised over the backdrop': [`<div style="position: fixed; top: 20px; left: 20px">${button}</div>`, false],
   'one still clipped away': [`<div style="position: fixed; top: 20px; left: 20px; z-index: 9; clip-path: inset(0 0 100% 0)">${button}</div>`, false],
@@ -293,6 +295,12 @@ test('what is drawn beside an open sheet is inert when it lies on the page under
   await page.goto(URL);
   const seen = await page.evaluate(async (late) => {
     const { attachSheet } = await import('/dist/index.js');
+    customElements.define('x-toast', class extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: 'closed' }).innerHTML = '<div style="position: fixed; top: -90px; z-index: 9"><slot></slot></div>';
+      }
+    });
     const settled = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
     const bare = document.body.appendChild(Object.assign(document.createElement('section'), { className: 'panel', textContent: 'bare' }));
     const [backdrop, frame] = [document.createElement('div'), document.createElement('div')];

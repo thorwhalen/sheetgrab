@@ -124,9 +124,10 @@ let newcomers: MutationObserver | null = null;
  */
 function liesUnder(el: Element, backdrop: boolean): boolean {
   const within = [...el.querySelectorAll('*')];
+  // A custom element may float in its shadow root, where a look does not reach.
   const floats = (e: Element): boolean => {
     const { position, zIndex } = getComputedStyle(e);
-    return position === 'fixed' || position === 'sticky' || /\d/.test(zIndex);
+    return /^(fixed|sticky|absolute)$/.test(position) || /\d/.test(zIndex) || e.localName.includes('-') || !!e.shadowRoot;
   };
   if (within.some(floats)) return false;
   const area = (e: Element): boolean => {
@@ -136,7 +137,7 @@ function liesUnder(el: Element, backdrop: boolean): boolean {
   // A portal's own element is often empty: what is drawn in it tells.
   const drawn = area(el) ? el : within.find(area);
   if (!drawn) return false;
-  for (let e: Element | null = drawn; e && el.contains(e); e = e.parentElement) if (floats(e) || getComputedStyle(e).position === 'absolute') return false;
+  for (let e: Element | null = drawn; e && el.contains(e); e = e.parentElement) if (floats(e)) return false;
   // Drawn beside the panel in a frame of their own, say.
   const { left, top, width, height } = drawn.getBoundingClientRect();
   return !(backdrop && el.contains(document.elementFromPoint?.(left + width / 2, top + height / 2) ?? null));
@@ -163,6 +164,11 @@ function quiet(): void {
   const observer = new MutationObserver((changes) => {
     // One that was only moved stays as it was: the host may have made it live again.
     const moved = new Set(changes.flatMap((c) => [...c.removedNodes]));
+    // Moved into a sheet, or taken away: not ours to keep inert.
+    for (const el of quieted.filter((q) => moved.has(q) && (!q.isConnected || live.some((l) => l.contains(q))))) {
+      el.removeAttribute('inert');
+      quieted.splice(quieted.indexOf(el), 1);
+    }
     const added = new Set(changes.flatMap((c) => [...c.addedNodes]));
     // A frame later, when the page has styled and placed what it drew. Once another sheet has opened or closed, that has settled it.
     requestAnimationFrame(() => {
