@@ -246,8 +246,6 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   };
   const onPointerMove = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
-    // Let go where the page did not hear of it (over a dialog of the browser's own).
-    if (pressed && !(e.buttons & 1)) return onLost(e);
     if (pressed && Math.max(Math.abs(e.clientX - pressed.x), Math.abs(e.clientY - pressed.y)) >= T.slopPx) dragged = true;
     move(e.clientX, e.clientY, e.timeStamp, true);
   };

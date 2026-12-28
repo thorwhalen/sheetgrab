@@ -216,8 +216,8 @@ describe('a mouse on the grabber', () => {
   let grabber: HTMLElement;
   let detach: () => void;
   const [onClose, onClick] = [vi.fn(), vi.fn()];
-  const send = (type: string, x: number, y: number, { buttons = type === 'pointerup' ? 0 : 1, button = 0 } = {}) => {
-    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons, button });
+  const send = (type: string, x: number, y: number, button = 0) => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button });
     Object.defineProperty(e, 'pointerType', { value: 'mouse' });
     grabber.dispatchEvent(e);
   };
@@ -268,14 +268,11 @@ describe('a mouse on the grabber', () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    ['is taken away', () => send('pointercancel', 100, 50)],
-    ['is let go where the page does not hear of it', () => send('pointermove', 100, 300, { buttons: 0 })],
-  ])('a drag that %s moves nothing more, and a key on the grabber after it is a press', (_how, lose) => {
+  it('a drag that is taken away moves nothing more, and a key on the grabber after it is a press', () => {
     send('pointerdown', 100, 100);
     send('pointermove', 100, 140);
-    lose();
-    send('pointermove', 100, 400, { buttons: 0 });
+    send('pointercancel', 100, 50);
+    send('pointermove', 100, 400);
     vi.advanceTimersByTime(500);
     expect([onClose.mock.calls.length, document.getElementById('s')!.style.transform]).toEqual([0, '']);
     onClick.mockClear();
@@ -294,14 +291,14 @@ describe('a mouse on the grabber', () => {
     grabber.click();
     expect(onClick).not.toHaveBeenCalled();
     expect(press()).toBe(1);
-    send('pointermove', 100, 50, { buttons: 0 });
+    send('pointermove', 100, 50);
     grabber.click();
     expect(onClick).toHaveBeenCalledTimes(2);
   });
 
   it('the other button drags nothing', () => {
-    send('pointerdown', 100, 100, { button: 2, buttons: 2 });
-    send('pointermove', 100, 400, { buttons: 2 });
+    send('pointerdown', 100, 100, 2);
+    send('pointermove', 100, 400);
     expect(document.getElementById('s')!.style.transform).toBe('');
   });
 });
