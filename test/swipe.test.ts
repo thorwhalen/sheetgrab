@@ -216,8 +216,8 @@ describe('a mouse on the grabber', () => {
   let grabber: HTMLElement;
   let detach: () => void;
   const [onClose, onClick] = [vi.fn(), vi.fn()];
-  const send = (type: string, x: number, y: number, button = 0) => {
-    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button });
+  const send = (type: string, x: number, y: number, button = type === 'pointermove' ? -1 : 0, buttons = type === 'pointerup' ? 0 : 1) => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button, buttons });
     Object.defineProperty(e, 'pointerType', { value: 'mouse' });
     grabber.dispatchEvent(e);
   };
@@ -296,9 +296,65 @@ describe('a mouse on the grabber', () => {
     expect(onClick).toHaveBeenCalledTimes(2);
   });
 
+  it('a drag let go where the page does not hear of it is over: the sheet springs back, and a key on the grabber is a press', () => {
+    send('pointerdown', 100, 100);
+    send('pointermove', 100, 140);
+    send('pointermove', 100, 200, -1, 0);
+    vi.advanceTimersByTime(150);
+    send('pointermove', 100, 400, -1, 0);
+    vi.advanceTimersByTime(500);
+    expect([onClose.mock.calls.length, document.getElementById('s')!.style.transform]).toEqual([0, '']);
+    onClick.mockClear();
+    grabber.click();
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it('a drag whose last moves come without the button, as in Safari, ends as it was meant', () => {
+    const drag = (by: number) => {
+      onClick.mockClear();
+      send('pointerdown', 100, 100);
+      send('pointermove', 100, 100 + by / 2);
+      send('pointermove', 100, 100 + by, -1, 0);
+      send('pointerup', 100, 100 + by);
+      grabber.click();
+      vi.advanceTimersByTime(500);
+      return [onClick.mock.calls.length, onClose.mock.calls.length];
+    };
+    expect([drag(-150), drag(200)]).toEqual([[0, 0], [0, 1]]);
+  });
+
+  it('a move without the button in the midst of a drag does not end it', () => {
+    send('pointerdown', 100, 100);
+    send('pointermove', 100, 140, -1, 0);
+    vi.advanceTimersByTime(50);
+    send('pointermove', 100, 150);
+    vi.advanceTimersByTime(150);
+    expect(document.getElementById('s')!.style.transform).toBe('translateY(50px)');
+  });
+
+  it('a drag up that ends with another button held is no press', () => {
+    send('pointerdown', 100, 100);
+    send('pointermove', 100, 0);
+    send('pointermove', 100, 0, 2, 3);
+    send('pointermove', 100, 0, 0, 2);
+    onClick.mockClear();
+    grabber.click();
+    vi.advanceTimersByTime(500);
+    expect([onClick.mock.calls.length, onClose.mock.calls.length]).toEqual([0, 0]);
+  });
+
+  it('a drag down that ends with another button held closes', () => {
+    send('pointerdown', 100, 100);
+    send('pointermove', 100, 300);
+    send('pointermove', 100, 300, 2, 3);
+    send('pointermove', 100, 300, 0, 2);
+    vi.advanceTimersByTime(500);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('the other button drags nothing', () => {
-    send('pointerdown', 100, 100, 2);
-    send('pointermove', 100, 400);
+    send('pointerdown', 100, 100, 2, 2);
+    send('pointermove', 100, 400, -1, 2);
     expect(document.getElementById('s')!.style.transform).toBe('');
   });
 });

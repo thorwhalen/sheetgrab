@@ -72,6 +72,9 @@ export function ownsDrag(from: Element | null): boolean {
   return !!field && field === from!.ownerDocument.activeElement;
 }
 
+/** How long a mouse may move with no button held before its drag is over. */
+const UNHEARD_MS = 100;
+
 /** A slider's track is no thicker than this, lying or standing: what is larger both ways is content with a slider in it. */
 const TRACK_PX = 100;
 
@@ -235,8 +238,12 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   /** It has gone further than a press wanders, whichever way. */
   let dragged = false;
   let settling: ReturnType<typeof setTimeout> | undefined;
-  const onDown = (e: PointerEvent): void => {
+  const settled = (): void => {
     clearTimeout(settling);
+    settling = undefined;
+  };
+  const onDown = (e: PointerEvent): void => {
+    settled();
     pressed = null;
     dragged = false;
     if (e.pointerType === 'touch' || e.button !== 0 || sliding !== undefined || !enabled(e.target as Element)) return;
@@ -247,11 +254,19 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   const onPointerMove = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
     if (pressed && Math.max(Math.abs(e.clientX - pressed.x), Math.abs(e.clientY - pressed.y)) >= T.slopPx) dragged = true;
+    if (pressed && e.buttons & 1) settled();
+    else if (pressed) {
+      // The one button let go while another is held is told by a move.
+      if (e.button === 0) return onUp(e);
+      // Let go where the page did not hear of it (over a dialog of the browser's own); or Safari tells the last moves of a drag late, and its end comes next.
+      settling ??= setTimeout(() => onLost(e), UNHEARD_MS);
+    }
     move(e.clientX, e.clientY, e.timeStamp, true);
   };
   const onUp = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
     pressed = null;
+    settled();
     // The click that ends the drag, if there is one, comes at once: a later one is a press (or a key).
     settling = setTimeout(() => (dragged = false));
     end(e.timeStamp);
@@ -259,6 +274,7 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   const onLost = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
     pressed = null;
+    settled();
     dragged = false;
     cancel();
   };
