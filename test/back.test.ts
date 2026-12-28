@@ -338,4 +338,69 @@ describe('dead steps, crossed the way a person was going', () => {
     settle();
     expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ top: 700 }));
   });
+
+  describe('when a push drops a step back that is on its way, as in Firefox', () => {
+    beforeEach(() => {
+      tab = new Tab();
+      tab.visit('/before');
+      tab.visit('/list');
+      let pending: ReturnType<typeof setTimeout>;
+      const { pushState } = tab.win.history;
+      tab.win.history.go = (n) => void (pending = setTimeout(() => tab.move(n), 10));
+      tab.win.history.pushState = (...entry) => (clearTimeout(pending), pushState(...entry));
+      steps = createSteps(tab.win);
+    });
+
+    it.each([['later', 1_000], ['at once', 0]])('a second sheet closed %s leaves no step, nor does the next', (_when, ms) => {
+      steps.open(vi.fn())();
+      vi.advanceTimersByTime(25);
+      const release = steps.open(close);
+      vi.advanceTimersByTime(ms);
+      release();
+      settle();
+      expect([tab.at, tab.win.location.href]).toEqual([2, '/list']);
+      steps.open(close)();
+      settle();
+      expect([tab.at, tab.press(-1), tab.routed]).toEqual([2, '/before', ['/before']]);
+    });
+
+    it('Back closes the second sheet', () => {
+      steps.open(vi.fn())();
+      vi.advanceTimersByTime(25);
+      steps.open(close);
+      settle();
+      expect([tab.press(-1), close.mock.calls.length, tab.at]).toEqual(['/list', 1, 2]);
+    });
+  });
+
+  it('an address replaced since on the page below stays, over Forward and Back', () => {
+    const release = steps.open(close);
+    tab.visit('/other');
+    release();
+    settle();
+    tab.press(-1);
+    tab.win.history.replaceState(tab.win.history.state, '', '/list?q=2');
+    expect([tab.press(1), tab.press(-1)]).toEqual(['/other', '/list?q=2']);
+    expect(tab.routed).toEqual(['/list', '/other', '/list?q=2']);
+  });
+
+  it('two quick presses of Forward onto steps with nothing over them stay on the page', () => {
+    inARow()();
+    settle();
+    tab.win.history.go(1);
+    tab.win.history.go(1);
+    settle();
+    expect([tab.at, tab.win.location.href, tab.routed]).toEqual([2, '/list', []]);
+  });
+
+  it('a sheet opened and closed while an owed Back finds nowhere to go leaves no step', () => {
+    tab = new Tab();
+    steps = createSteps(tab.win);
+    inARow()();
+    tab.win.history.go(-1);
+    vi.advanceTimersByTime(30);
+    steps.open(close)();
+    settle();
+    expect(tab.at).toBe(0);
+  });
 });

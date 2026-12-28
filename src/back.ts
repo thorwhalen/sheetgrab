@@ -8,7 +8,7 @@
  *
  * - a `popstate` that only crosses a step is heard here first and goes no further, so a router never
  *   re-renders for it; nor does the `hashchange` that follows when the sheet had changed the fragment;
- * - an address the page replaced while the sheet was open is carried down to the base;
+ * - an address the page replaced on one side of a step is carried to the other when the step is crossed;
  * - a step whose sheet is gone (a place was opened over it, the page was loaded again) is dead: whoever
  *   lands on it is taken on the way they were going, over every dead step there is: Back to the base, and
  *   past it when the page already showed that; Forward to the place over the steps, or back when there is
@@ -77,10 +77,10 @@ interface Going {
   to?: number;
   /** Where the page is to stay scrolled. */
   scroll?: Scroll;
-  /** It turns Forward back from a dead step: what that step remembers is old. */
-  back?: boolean;
   /** A press of Back is still owed once the base is reached. */
   owed?: boolean;
+  /** Its `popstate` is long due: Firefox drops a `go` when a place or a step is pushed meanwhile. */
+  late?: boolean;
 }
 
 export function createSteps(win: StepsWindow): Steps {
@@ -89,6 +89,8 @@ export function createSteps(win: StepsWindow): Steps {
   const push = history.pushState.bind(history);
   const replace = history.replaceState.bind(history);
   let flushing = false;
+  /** A flush found one of ours on its way, and left the rest to it. */
+  let held = false;
   let going: Going | null = null;
   let giveUp: ReturnType<typeof setTimeout> | undefined;
   /** The page is on its way to another document. */
@@ -103,8 +105,12 @@ export function createSteps(win: StepsWindow): Steps {
   const go = (n: number, how: Going = {}): void => {
     going = how;
     clearTimeout(giveUp);
-    // Out of the steps there may be no entry, and then no `popstate`.
-    if (how.to === undefined) giveUp = setTimeout(() => (going = null), POP_MS);
+    giveUp = setTimeout(() => {
+      // Out of the steps there may have been no entry. Within them there is one: a browser may still be slow.
+      if (how.to === undefined) going = null;
+      else how.late = true;
+      if (held) flush(scrolled());
+    }, POP_MS);
     history.go(n);
   };
   /** Off the dead steps over depth `to`. */
@@ -113,8 +119,11 @@ export function createSteps(win: StepsWindow): Steps {
   /** Off the dead steps, if the page is still on one: gone somewhere over it, or leaving, a step back would undo that. */
   const flush = (scroll?: Scroll): void => {
     flushing = false;
+    held = false;
+    if (depthOf(history.state) <= live(history.state) || leaving) return;
     // One already on its way ends in `onPop`, which sees what is left.
-    if (depthOf(history.state) > live(history.state) && !leaving && !going) stepOff(live(history.state), { scroll });
+    if (going && !going.late) held = true;
+    else stepOff(live(history.state), { scroll });
   };
   /** Once what closed the sheet has done all it does. */
   const settle = (): void => {
@@ -150,34 +159,33 @@ export function createSteps(win: StepsWindow): Steps {
     look();
     crossed = null;
     const [from, to] = [depthOf(left.state), depthOf(here.state)];
-    // One that leaves the steps, or went further down than it meant to, has a person's press in it, and counts as that.
-    const own = going?.to !== undefined && to >= going.to ? going : null;
+    /** The sheets this closes, if a person did it. */
+    const closing = stack.filter((s) => s.base === baseOf(here.state) && s.depth > to);
+    // Ours only goes down to where it was sent. One that leaves the steps, or went further, has a person's press in it, and counts as that; so does whatever comes once ours is late.
+    const own = going?.to !== undefined && to >= going.to && !(going.late && (to !== going.to || to > from || closing.length > 0)) ? going : null;
     going = null;
     if (baseOf(here.state) !== undefined && baseOf(here.state) === baseOf(left.state)) {
       // Only a step was crossed: the page shows what it showed.
       e.stopImmediatePropagation();
       crossed = { from: left.href, to: here.href };
-      if (from > to) {
-        if (left.href !== here.href && !own?.back) {
-          replace(here.state, '', left.href);
-          look();
-        }
-        notePlace(placeOf(left.state));
-        if (own && to > own.to!) {
-          // The page's own `history.back()` came first. Ours is still to come, and takes what is left as well as that press.
-          going = own;
-          giveUp = setTimeout(() => {
-            going = null;
-            flush();
-          }, POP_MS);
-          return;
-        }
+      if (left.href !== here.href) {
+        replace(here.state, '', left.href);
+        look();
+      }
+      if (from > to) notePlace(placeOf(left.state));
+      if (own && to > own.to!) {
+        // A press came first (or the page's own `history.back()`). Ours is still to come, and takes what is left as well as that press.
+        going = own;
+        giveUp = setTimeout(() => {
+          going = null;
+          flush();
+        }, POP_MS);
+        return;
       }
       if (own?.scroll) keepScroll(own.scroll);
       const down = live(here.state);
       if (own?.owed) go(-1);
       else if (to < from && !own) {
-        const closing = stack.filter((s) => s.base === baseOf(here.state) && s.depth > to);
         // Back. With no sheet to close, the press is still owed: from the base, which is surely there.
         if (closing.length === 0) return to > down ? stepOff(down, { owed: true }) : go(-1);
         for (const s of closing) stack.splice(stack.indexOf(s), 1);
@@ -187,7 +195,7 @@ export function createSteps(win: StepsWindow): Steps {
         // Forward onto a dead step: on to the place over it, or back if there is none.
         const place = own ? 0 : placeOf(here.state) || placeOf(left.state);
         if (place > to) go(place - to);
-        else stepOff(down, { scroll: scrolled(), back: !own });
+        else stepOff(down, { scroll: scrolled() });
       }
       return;
     }

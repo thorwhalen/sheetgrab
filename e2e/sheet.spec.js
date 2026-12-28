@@ -322,6 +322,39 @@ test.describe('Back, where the browser sends no close request', () => {
     }
   });
 
+  test('a sheet opened while the step of the one before is being taken off: Back closes it, and none is left', async ({ page }) => {
+    await visit(page);
+    for (const ms of [18, 20, 21, 22, 24, 28]) {
+      await page.evaluate(async (ms) => {
+        const click = (sel) => document.querySelector(sel).click();
+        click('[data-open=menu]');
+        click('#menu [data-sheet-grabber]');
+        const from = performance.now();
+        while (performance.now() - from < ms) await new Promise((r) => setTimeout(r));
+        click('[data-open=long]');
+      }, ms);
+      await page.waitForTimeout(500);
+      await back(page);
+      expect([await isOpen(page, 'long'), await search(page)]).toEqual([false, '?view=list']);
+      await page.waitForTimeout(300);
+    }
+    await back(page);
+    expect(await search(page)).toBe('');
+  });
+
+  test('an address changed on the page after coming back to it is kept, over Forward and Back', async ({ page }) => {
+    await visit(page);
+    await click(page, '[data-open=menu]');
+    await click(page, '#goes');
+    await page.waitForTimeout(200);
+    await back(page);
+    await page.evaluate(() => history.replaceState(history.state, '', '?view=list&q=2'));
+    await page.evaluate(() => history.forward());
+    await page.waitForTimeout(300);
+    await back(page);
+    expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=list&q=2', '?view=list&q=2']);
+  });
+
   for (const restores of ['browser', 'router']) {
     test(`Back to a list left from a sheet: it is scrolled where it was, by the ${restores}`, async ({ page }) => {
       await visit(page);

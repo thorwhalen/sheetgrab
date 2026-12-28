@@ -56,7 +56,7 @@ On iOS before 26.2 nothing tells the package that `location.href = …` has begu
 There an open sheet holds one history entry, a step. A step is not a place, and nobody is left standing on one:
 
 - **Back** closes the open sheet. With no sheet to close it goes on, over every step left behind, to where the page had come from.
-- **Forward** onto a step left behind goes on to the page that was opened over it, or stays where it was when there is none.
+- **Forward** onto a step left behind goes on to the page that was opened over it, or stays where it was when there is none. (Another document opened from a sheet takes a second press.)
 - **The scroll** stays put when a sheet closes under a page that stays. On the way back from another page it is left to the browser, or to your router.
 
 So an action in a sheet may close it and call `history.back()`, or push a page, in either order.
