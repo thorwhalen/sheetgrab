@@ -197,6 +197,45 @@ test('a mouse that drags the grabber up and lets go elsewhere has not pressed it
   expect(await page.evaluate(() => window.reasons)).toEqual(['grabber']);
 });
 
+test('a mouse let go over a message of the browser: the sheet does not follow it on, and Enter on the grabber closes', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'the others tell the page: a press like any other');
+  await page.goto(URL);
+  await click(page, '[data-open=menu]');
+  const { top } = await box(page, '#menu');
+  await page.evaluate(() => document.querySelector('#menu [data-sheet-grabber]').addEventListener('pointerdown', () => setTimeout(() => alert('wait'), 50), { once: true }));
+  const message = page.waitForEvent('dialog');
+  await page.mouse.move(195, top + 12);
+  await page.mouse.down();
+  const shown = await message;
+  const up = page.mouse.up();
+  await new Promise((r) => setTimeout(r, 100));
+  await shown.accept();
+  await up;
+  for (let i = 1; i <= 8; i++) {
+    await page.mouse.move(195, top + 12 + 10 * i);
+    await page.waitForTimeout(40);
+  }
+  await page.waitForTimeout(400);
+  expect([(await box(page, '#menu')).top, await page.evaluate(() => window.reasons)]).toEqual([top, []]);
+  await page.locator('#menu [data-sheet-grabber]').press('Enter');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.reasons)).toEqual(['grabber']);
+});
+
+test('a mouse that drags the grabber up and lets go with the other button held has not pressed it', { tag: '@firefox' }, async ({ page }) => {
+  await page.goto(URL);
+  await click(page, '[data-open=menu]');
+  const { top } = await box(page, '#menu');
+  await page.mouse.move(195, top + 12);
+  await page.mouse.down();
+  await page.mouse.move(195, top - 150, { steps: 5 });
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.up();
+  await page.mouse.up({ button: 'right' });
+  await page.waitForTimeout(300);
+  expect([await isOpen(page, 'menu'), await page.evaluate(() => window.reasons)]).toEqual([true, []]);
+});
+
 test('a steep drag on a slider whose thumbs take no pointer closes nothing; one beside it does', { tag: '@firefox' }, async ({ page }) => {
   await page.goto(URL);
   await page.evaluate(() => {
