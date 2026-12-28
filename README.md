@@ -51,6 +51,16 @@ The parts are exported too: `attachSwipe` (the gesture alone) and `lockPage`.
 
 On iOS before 26.2 nothing tells the package that `location.href = …` has begun, so an action that leaves the page that way should do it without closing the sheet first.
 
+## Back in Safari and Firefox
+
+There an open sheet holds one history entry, a step. A step is not a place, and nobody is left standing on one:
+
+- **Back** closes the open sheet. With no sheet to close it goes on, over every step left behind, to where the page had come from.
+- **Forward** onto a step left behind goes on to the page that was opened over it, or stays where it was when there is none. (Another document opened from a sheet takes a second press.)
+- **The scroll** stays put when a sheet closes under a page that stays. On the way back from another page it is left to the browser, or to your router.
+
+So an action in a sheet may close it and call `history.back()`, or push a page, in either order.
+
 ## Check your sheets
 
 In a Playwright test with a touch screen (`hasTouch`, `isMobile`), try a sheet as a person does. It works on any sheet, not only one made with this package:

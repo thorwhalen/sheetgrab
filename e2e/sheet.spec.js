@@ -285,4 +285,128 @@ test.describe('Back, where the browser sends no close request', () => {
     await back(page);
     expect(await search(page)).toBe('');
   });
+
+  /** Two sheets in a row, the second opened before the first one's step is taken off; then `act`, with the second's close. */
+  const inARow = (page, act) => page.evaluate(async (act) => {
+    const { attachSheet } = await import('/dist/index.js');
+    const sheet = () => {
+      const el = document.body.appendChild(document.createElement('dialog'));
+      el.showModal();
+      const { detach } = attachSheet(el, { onClose: () => close() });
+      const close = () => { detach(); el.remove(); };
+      return close;
+    };
+    sheet()();
+    const close = sheet();
+    await new Promise((r) => setTimeout(r, 200));
+    if (act === 'back') { close(); history.back(); }
+    else { history.pushState(null, '', '?view=other'); dispatchEvent(new PopStateEvent('popstate')); close(); }
+    await new Promise((r) => setTimeout(r, 300));
+  }, act);
+
+  test('an action that closes the second of two sheets and goes back leaves the page', async ({ page }) => {
+    await visit(page);
+    await inARow(page, 'back');
+    expect([await search(page), await page.locator('#route').textContent()]).toEqual(['', 'home']);
+  });
+
+  test('a place opened over two forgotten steps: Back is one press, Forward returns to it', async ({ page }) => {
+    await visit(page);
+    await inARow(page, 'push');
+    for (let i = 0; i < 2; i++) {
+      await back(page);
+      expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=list', '?view=list']);
+      await page.evaluate(() => history.forward());
+      await page.waitForTimeout(300);
+      expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=other', '?view=other']);
+    }
+  });
+
+  test('a sheet opened while the step of the one before is being taken off: Back closes it, and none is left', async ({ page }) => {
+    await visit(page);
+    for (const ms of [18, 20, 21, 22, 24, 28]) {
+      await page.evaluate(async (ms) => {
+        const click = (sel) => document.querySelector(sel).click();
+        click('[data-open=menu]');
+        click('#menu [data-sheet-grabber]');
+        const from = performance.now();
+        while (performance.now() - from < ms) await new Promise((r) => setTimeout(r));
+        click('[data-open=long]');
+      }, ms);
+      await page.waitForTimeout(500);
+      await back(page);
+      expect([await isOpen(page, 'long'), await search(page)]).toEqual([false, '?view=list']);
+      await page.waitForTimeout(300);
+    }
+    await back(page);
+    expect(await search(page)).toBe('');
+  });
+
+  test('an address changed on the page after coming back to it is kept, over Forward and Back', async ({ page }) => {
+    await visit(page);
+    await click(page, '[data-open=menu]');
+    await click(page, '#goes');
+    await page.waitForTimeout(200);
+    await back(page);
+    await page.evaluate(() => history.replaceState(history.state, '', '?view=list&q=2'));
+    await page.evaluate(() => history.forward());
+    await page.waitForTimeout(300);
+    await back(page);
+    expect([await search(page), await page.locator('#route').textContent()]).toEqual(['?view=list&q=2', '?view=list&q=2']);
+  });
+
+  test('loaded again on either side of a step left behind, Forward and Back cross it', async ({ page }) => {
+    await visit(page);
+    await click(page, '[data-open=menu]');
+    await click(page, '#goes');
+    await page.waitForTimeout(200);
+    await page.reload();
+    await back(page);
+    expect(await search(page)).toBe('?view=list');
+    await page.reload();
+    await page.evaluate(() => history.forward());
+    await page.waitForTimeout(300);
+    expect(await search(page)).toBe('?view=other');
+    await back(page);
+    await back(page);
+    expect(await search(page)).toBe('');
+  });
+
+  test('two copies of the package on the page: Back closes a sheet of either, unheard by the router', async ({ page }) => {
+    await visit(page);
+    const seen = await page.evaluate(async () => {
+      const heard = [];
+      addEventListener('popstate', () => heard.push(location.search));
+      const seen = [];
+      for (const copy of ['', '?copy']) {
+        const { attachSheet } = await import(`/dist/sheet.js${copy}`);
+        const el = document.body.appendChild(document.createElement('section'));
+        const sheet = attachSheet(el, { onClose: (reason) => (seen.push(reason), sheet.detach()) });
+        history.back();
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      return [seen, heard, location.search];
+    });
+    expect(seen).toEqual([['back', 'back'], [], '?view=list']);
+  });
+
+  for (const restores of ['browser', 'router']) {
+    test(`Back to a list left from a sheet: it is scrolled where it was, by the ${restores}`, async ({ page }) => {
+      await visit(page);
+      await page.evaluate((restores) => {
+        if (restores === 'router') {
+          history.scrollRestoration = 'manual';
+          addEventListener('popstate', () => requestAnimationFrame(() => scrollTo(0, 60)));
+        }
+        scrollTo(0, 60);
+      }, restores);
+      await click(page, '[data-open=menu]');
+      await click(page, '#goes');
+      await page.waitForTimeout(200);
+      await page.evaluate(() => scrollTo(0, 700));
+      await page.waitForTimeout(100);
+      await back(page);
+      expect([await search(page), await page.evaluate(() => scrollY)]).toEqual(['?view=list', 60]);
+    });
+  }
 });
