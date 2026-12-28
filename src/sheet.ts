@@ -117,12 +117,33 @@ const open: Open[] = [];
 let quieted: Element[] = [];
 let newcomers: MutationObserver | null = null;
 
-/** Whether an element takes room in the page, and so lies under a sheet. What floats over the page (a menu, a toast) does not, nor the empty place one is drawn in. */
-const inPage = (el: Element): boolean => !/^(fixed|absolute)$/.test(getComputedStyle(el).position) && el.getBoundingClientRect().height > 0;
+/**
+ * Whether what the page has just drawn lies under the open sheets (`live`). A control wrongly made inert is
+ * dead, one wrongly left live can only be reached unseen: so only what surely lies under them counts.
+ *
+ * What is seen on top, over a backdrop, does not; what a sheet or its backdrop covers does. Where a look
+ * does not tell (off the screen, not visible yet, letting the pointer through), what takes room in the page
+ * lies under, and what floats (a menu, a toast) does not. What has no box yet is let be.
+ */
+function liesUnder(el: Element, live: HTMLElement[], backdrop: boolean): boolean {
+  const area = (e: Element): boolean => {
+    const { width, height } = e.getBoundingClientRect();
+    return width > 0 && height > 0;
+  };
+  // A portal's own element is often empty: what is drawn in it tells.
+  const drawn = area(el) ? el : [...el.querySelectorAll('*')].find(area);
+  if (!drawn) return false;
+  const { left, top, width, height } = drawn.getBoundingClientRect();
+  const hit = document.elementFromPoint?.(left + width / 2, top + height / 2) ?? null;
+  if (backdrop && el.contains(hit)) return false;
+  const { position, pointerEvents, visibility } = getComputedStyle(drawn);
+  if (!/^(fixed|absolute)$/.test(position)) return true;
+  return pointerEvents !== 'none' && visibility === 'visible' && live.some((l) => l.contains(hit));
+}
 
 /**
  * Make inert everything but the open sheets from the topmost that asks for it up, and their backdrops;
- * and what the page draws beside them later, if it lies under them: what floats is on top, brought up by the sheet itself as a rule.
+ * and what the page draws beside them later, if it lies under them.
  */
 function quiet(): void {
   newcomers?.disconnect();
@@ -131,6 +152,7 @@ function quiet(): void {
   const first = open.map((o) => o.inert).lastIndexOf(true);
   if (first < 0) return;
   const live = open.slice(first).flatMap((o) => (o.backdrop ? [o.panel, o.backdrop] : [o.panel]));
+  const backdrop = open.slice(first).some((o) => o.backdrop);
   const hush = (el: Element): void => {
     if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) return;
     if (live.some((l) => el.contains(l))) return walk(el);
@@ -138,7 +160,11 @@ function quiet(): void {
     quieted.push(el);
   };
   newcomers = new MutationObserver((changes) => {
-    for (const { addedNodes } of changes) for (const el of addedNodes) if (el instanceof Element && el.isConnected && inPage(el)) hush(el);
+    // One that was only moved stays as it was: the host may have made it live again.
+    const moved = new Set(changes.flatMap((c) => [...c.removedNodes]));
+    const added = new Set(changes.flatMap((c) => [...c.addedNodes]));
+    // All the looking first: each change made between two looks would lay the page out again.
+    [...added].filter((el): el is Element => el instanceof Element && el.isConnected && !moved.has(el) && liesUnder(el, live, backdrop)).forEach(hush);
   });
   const walk = (parent: Element): void => {
     newcomers!.observe(parent, { childList: true });

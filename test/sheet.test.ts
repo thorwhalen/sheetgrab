@@ -168,6 +168,11 @@ describe('what is drawn beside an open sheet after it opened', () => {
     const toasts = document.getElementById('toasts')!;
     toasts.removeAttribute('inert');
     expect(await inert(add('<p>late</p>'), toasts)).toEqual([true, false]);
+    // Also when the page only moves it, as a redraw does.
+    const main = document.querySelector('main')!;
+    main.removeAttribute('inert');
+    document.body.append(main);
+    expect(await inert(main)).toEqual([false]);
     s.detach();
   });
 

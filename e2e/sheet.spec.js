@@ -268,6 +268,40 @@ test('a line drawn on the page behind an open sheet cannot be reached with Tab; 
   expect([reached.has('again'), reached.has('item')]).toEqual([false, true]);
 });
 
+/** What a page may draw beside an open sheet, and whether it lies under it. */
+const LATE = {
+  'a line on the page': ['<p>x</p>', true],
+  'one off the screen': ['<p style="margin-top: 2000px">x</p>', true],
+  'a chip the backdrop covers': ['<i style="position: absolute; top: 20px; left: 20px; z-index: -1">x</i>', true],
+  'one fixed under it, in an empty wrapper': ['<div><i style="position: fixed; top: 20px; left: 20px; z-index: -1">x</i></div>', true],
+  'a line in a wrapper without a box': ['<div style="display: contents"><p>x</p></div>', true],
+  'a menu': ['<i style="position: absolute; top: 20px; left: 20px; z-index: 9">x</i>', false],
+  'one still to be placed': ['<i style="position: fixed; top: 20px; left: 20px; visibility: hidden">x</i>', false],
+  'one on its way in': ['<i style="position: fixed; bottom: -90px; left: 20px; z-index: 9">x</i>', false],
+  'a toast whose region lets the pointer through': ['<div style="position: fixed; bottom: 20px; width: 300px; padding: 40px; z-index: 9; pointer-events: none"><b style="pointer-events: auto">x</b></div>', false],
+  'a bar over the page': ['<div style="position: sticky; bottom: 0; z-index: 99">x</div>', false],
+  'a line raised over it': ['<p style="position: relative; z-index: 99">x</p>', false],
+  'an empty place': ['<div></div>', false],
+};
+test('what is drawn beside an open sheet is inert when it lies under it, and only then', { tag: '@firefox' }, async ({ page }) => {
+  await page.goto(URL);
+  const seen = await page.evaluate(async (late) => {
+    const seen = {};
+    for (const [name, [html]] of Object.entries(late)) {
+      document.querySelector('[data-open=panel]').click();
+      document.body.insertAdjacentHTML('beforeend', html);
+      const el = document.body.lastElementChild;
+      await new Promise((r) => setTimeout(r));
+      seen[name] = el.inert;
+      document.querySelector('#panel [data-sheet-grabber]').click();
+      if (el.inert) seen[name] = 'still inert after';
+      el.remove();
+    }
+    return seen;
+  }, LATE);
+  expect(seen).toEqual(Object.fromEntries(Object.entries(LATE).map(([name, [, under]]) => [name, under])));
+});
+
 test.describe('Back, where the browser sends no close request', () => {
   test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one (checkSheet tries it)');
   const visit = async (page) => {
