@@ -72,8 +72,16 @@ export function ownsDrag(from: Element | null): boolean {
   return !!field && field === from!.ownerDocument.activeElement;
 }
 
+/** A slider's track is no thicker than this, lying or standing: what is larger both ways is content with a slider in it. */
+const TRACK_PX = 100;
+
 /** Whether `el` takes the finger for a slider in it: one with two thumbs often does, its thumbs taking no pointer themselves. */
-const dragsThumbs = (el: Element): boolean => [...el.children].some((c) => c.getAttribute('role') === 'slider' && getComputedStyle(c).pointerEvents === 'none');
+function dragsThumbs(el: Element): boolean {
+  const thumb = [...el.children].some((c) => c.matches('[role="slider"]:not([aria-disabled="true"], [aria-readonly="true"])') && getComputedStyle(c).pointerEvents === 'none');
+  if (!thumb) return false;
+  const { width, height } = el.getBoundingClientRect();
+  return Math.min(width, height) <= TRACK_PX;
+}
 
 /** Whether something between `from` and the sheet takes the drag: scrolled down, or with a drag of its own. */
 function dragTaken(from: Element | null, sheet: Element): boolean {
@@ -226,7 +234,9 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   let pressed: { x: number; y: number } | null = null;
   /** It has gone further than a press wanders, whichever way. */
   let dragged = false;
+  let settling: ReturnType<typeof setTimeout> | undefined;
   const onDown = (e: PointerEvent): void => {
+    clearTimeout(settling);
     pressed = null;
     dragged = false;
     if (e.pointerType === 'touch' || e.button !== 0 || sliding !== undefined || !enabled(e.target as Element)) return;
@@ -236,6 +246,8 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   };
   const onPointerMove = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
+    // Let go where the page did not hear of it (over a dialog of the browser's own).
+    if (pressed && !(e.buttons & 1)) return onLost(e);
     if (pressed && Math.max(Math.abs(e.clientX - pressed.x), Math.abs(e.clientY - pressed.y)) >= T.slopPx) dragged = true;
     move(e.clientX, e.clientY, e.timeStamp, true);
   };
@@ -243,7 +255,7 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
     if (e.pointerType === 'touch') return;
     pressed = null;
     // The click that ends the drag, if there is one, comes at once: a later one is a press (or a key).
-    setTimeout(() => (dragged = false));
+    settling = setTimeout(() => (dragged = false));
     end(e.timeStamp);
   };
   const onLost = (e: PointerEvent): void => {
@@ -272,6 +284,7 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   return () => {
     letGo();
     clearTimeout(sliding);
+    clearTimeout(settling);
     restore();
     sheet.removeEventListener('touchstart', onStart);
     sheet.removeEventListener('touchmove', onMove);

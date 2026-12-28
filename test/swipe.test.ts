@@ -190,14 +190,34 @@ describe('the gesture on a sheet', () => {
     lift(sheet);
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ['a disabled slider', '<p>text</p><b role="slider" aria-disabled="true" style="pointer-events: none"></b>', 40],
+    ['a read-only one', '<p>text</p><b role="slider" aria-readonly="true" style="pointer-events: none"></b>', 40],
+    ['one whose thumb takes the finger itself', '<p>text</p><b role="slider"></b>', 40],
+    ['one among much else', '<p>text</p><b role="slider" style="pointer-events: none"></b>', 300],
+  ])('%s does not keep the drag of what is beside it', (_what, html, height) => {
+    list.innerHTML = html;
+    list.getBoundingClientRect = () => new DOMRect(0, 0, 350, height);
+    drag(list.querySelector('p')!, { dy: 200 });
+    lift(sheet);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('nor does one drawn straight in the sheet', () => {
+    sheet.insertAdjacentHTML('beforeend', '<b role="slider" style="pointer-events: none"></b>');
+    drag(sheet.querySelector('h2')!, { dy: 200 });
+    lift(sheet);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });
 
 describe('a mouse on the grabber', () => {
   let grabber: HTMLElement;
   let detach: () => void;
   const [onClose, onClick] = [vi.fn(), vi.fn()];
-  const send = (type: string, x: number, y: number) => {
-    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+  const send = (type: string, x: number, y: number, { buttons = type === 'pointerup' ? 0 : 1, button = 0 } = {}) => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons, button });
     Object.defineProperty(e, 'pointerType', { value: 'mouse' });
     grabber.dispatchEvent(e);
   };
@@ -246,5 +266,42 @@ describe('a mouse on the grabber', () => {
     onClick.mockClear();
     grabber.click();
     expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['is taken away', () => send('pointercancel', 100, 50)],
+    ['is let go where the page does not hear of it', () => send('pointermove', 100, 300, { buttons: 0 })],
+  ])('a drag that %s moves nothing more, and a key on the grabber after it is a press', (_how, lose) => {
+    send('pointerdown', 100, 100);
+    send('pointermove', 100, 140);
+    lose();
+    send('pointermove', 100, 400, { buttons: 0 });
+    vi.advanceTimersByTime(500);
+    expect([onClose.mock.calls.length, document.getElementById('s')!.style.transform]).toEqual([0, '']);
+    onClick.mockClear();
+    grabber.click();
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it('a second drag right after one, and a pointer that only passes over after a press', () => {
+    send('pointerdown', 100, 100);
+    send('pointerup', 100, 100);
+    send('pointerdown', 100, 100);
+    send('pointermove', 100, 50);
+    vi.advanceTimersByTime(10);
+    send('pointerup', 100, 50);
+    onClick.mockClear();
+    grabber.click();
+    expect(onClick).not.toHaveBeenCalled();
+    expect(press()).toBe(1);
+    send('pointermove', 100, 50, { buttons: 0 });
+    grabber.click();
+    expect(onClick).toHaveBeenCalledTimes(2);
+  });
+
+  it('the other button drags nothing', () => {
+    send('pointerdown', 100, 100, { button: 2, buttons: 2 });
+    send('pointermove', 100, 400, { buttons: 2 });
+    expect(document.getElementById('s')!.style.transform).toBe('');
   });
 });
