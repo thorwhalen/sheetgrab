@@ -364,6 +364,15 @@ describe('dead steps, crossed the way a person was going', () => {
       expect([tab.at, tab.press(-1), tab.routed]).toEqual([2, '/before', ['/before']]);
     });
 
+    it('Back closes a sheet on a page pushed as the step back was asked for', () => {
+      steps.open(vi.fn())();
+      vi.advanceTimersByTime(20);
+      tab.visit('/other');
+      steps.open(close);
+      vi.advanceTimersByTime(150);
+      expect([tab.press(-1), close.mock.calls.length, tab.at]).toEqual(['/other', 1, 4]);
+    });
+
     it('Back closes the second sheet', () => {
       steps.open(vi.fn())();
       vi.advanceTimersByTime(25);
@@ -435,8 +444,8 @@ describe('dead steps, crossed the way a person was going', () => {
     expect([tab.at, tab.win.scrollY]).toEqual([0, 900]);
   });
 
-  it.each([1, 2])('an address replaced since on the page below stays, over Forward and Back: steps left behind: %i', (n) => {
-    if (n === 2) steps.open(vi.fn())();
+  it.each([1, 2, 3])('an address replaced since on the page below stays, over Forward and Back: steps left behind: %i', (n) => {
+    for (let i = 1; i < n; i++) steps.open(vi.fn())();
     const release = steps.open(close);
     tab.visit('/other');
     release();

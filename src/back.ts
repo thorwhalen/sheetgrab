@@ -75,6 +75,8 @@ interface Scroll {
 interface Going {
   /** The depth it lands on; none when it leaves the base and its steps. */
   to?: number;
+  /** The entry its steps stand on. */
+  base?: unknown;
   /** Where the page is to stay scrolled. */
   scroll?: Scroll;
   /** A press of Back is still owed once the base is reached. */
@@ -114,7 +116,7 @@ export function createSteps(win: StepsWindow): Steps {
     history.go(n);
   };
   /** Off the dead steps over depth `to`. */
-  const stepOff = (to: number, how: Going = {}): void => go(to - depthOf(history.state), { ...how, to });
+  const stepOff = (to: number, how: Going = {}): void => go(to - depthOf(history.state), { ...how, to, base: baseOf(history.state) });
   const scrolled = (): Scroll => ({ x: win.scrollX, y: win.scrollY });
   /** Off the dead steps, if the page is still on one: gone somewhere over it, or leaving, a step back would undo that. */
   const flush = (scroll?: Scroll): void => {
@@ -162,7 +164,7 @@ export function createSteps(win: StepsWindow): Steps {
     /** The sheets this closes, if a person did it. */
     const closing = stack.filter((s) => s.base === baseOf(here.state) && s.depth > to);
     // Ours only goes down to where it was sent. One that leaves the steps, or went further, has a person's press in it, and counts as that; so does what lands elsewhere once ours is late.
-    const own = going?.to !== undefined && to >= going.to && !(going.late && to !== going.to) ? going : null;
+    const own = going?.to !== undefined && going.base === baseOf(here.state) && to >= going.to && !(going.late && to !== going.to) ? going : null;
     going = null;
     if (baseOf(here.state) !== undefined && baseOf(here.state) === baseOf(left.state)) {
       // Only a step was crossed: the page shows what it showed.
@@ -187,7 +189,7 @@ export function createSteps(win: StepsWindow): Steps {
       if (own && closing.length > 0) {
         // A sheet opened while ours was on its way, and ours went under its step all the same: back up onto it.
         const top = Math.max(...closing.map((s) => s.depth));
-        return go(top - to, { to: top, scroll: scrolled() });
+        return go(top - to, { to: top, base: own.base, scroll: scrolled() });
       }
       if (own?.scroll) keepScroll(own.scroll);
       const down = live(here.state);
@@ -202,8 +204,10 @@ export function createSteps(win: StepsWindow): Steps {
         // Forward onto a dead step: on to the place over it, or back if there is none.
         const place = own ? 0 : placeOf(here.state) || placeOf(left.state);
         // One step at a time while the address has to be carried: a step passed over would keep its old one.
-        if (place > to) go(changed ? 1 : place - to);
-        else stepOff(down, { scroll: scrolled() });
+        if (place > to) {
+          notePlace(place);
+          go(changed ? 1 : place - to);
+        } else stepOff(down, { scroll: scrolled() });
       }
       return;
     }

@@ -372,6 +372,24 @@ test.describe('Back, where the browser sends no close request', () => {
     expect(await search(page)).toBe('');
   });
 
+  test('two copies of the package on the page: Back closes a sheet of either, unheard by the router', async ({ page }) => {
+    await visit(page);
+    const seen = await page.evaluate(async () => {
+      const heard = [];
+      addEventListener('popstate', () => heard.push(location.search));
+      const seen = [];
+      for (const copy of ['', '?copy']) {
+        const { attachSheet } = await import(`/dist/sheet.js${copy}`);
+        const el = document.body.appendChild(document.createElement('section'));
+        const sheet = attachSheet(el, { onClose: (reason) => (seen.push(reason), sheet.detach()) });
+        history.back();
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      return [seen, heard, location.search];
+    });
+    expect(seen).toEqual([['back', 'back'], [], '?view=list']);
+  });
+
   for (const restores of ['browser', 'router']) {
     test(`Back to a list left from a sheet: it is scrolled where it was, by the ${restores}`, async ({ page }) => {
       await visit(page);
