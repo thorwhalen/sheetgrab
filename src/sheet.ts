@@ -62,7 +62,8 @@ export function isBottomSheet(panel: Element): boolean {
 }
 
 function drawGrabber(panel: HTMLElement, label: string): { el: HTMLElement; undo(): void } {
-  const place = panel.querySelector<HTMLElement>(`[${GRABBER_ATTR}]`);
+  // Not that of an open sheet inside this one.
+  const place = [...panel.querySelectorAll<HTMLElement>(`[${GRABBER_ATTR}]`)].find((el) => el.closest(`[${SHEET_ATTR}]`) === panel);
   const el = document.createElement(label ? 'button' : 'div');
   el.setAttribute(GRABBER_ATTR, '');
   if (el instanceof HTMLButtonElement) {
@@ -101,6 +102,15 @@ interface Open {
   panel: HTMLElement;
   backdrop: HTMLElement | null;
   inert: boolean;
+}
+/** Whether the browser itself keeps input from everything else, now. */
+function isModal(el: Element): boolean {
+  try {
+    return el.matches(':modal');
+  } catch {
+    // A browser from before `:modal`.
+    return el instanceof HTMLDialogElement && el.open;
+  }
 }
 /** The open sheets, the top one last. */
 const open: Open[] = [];
@@ -190,7 +200,12 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
   };
   measure();
   on(window, 'resize', measure);
-  undo.push(attachSwipe(panel, { onClose: () => close('swipe'), enabled: () => sheet, grabber: grabber.el, ...(reducedMotion && { reducedMotion }), ...(tuning && { tuning }) }));
+  /** A drag on a sheet drawn inside this one, or on its backdrop, comes here too: it is that sheet's. */
+  const theirs = (o: Open, on: Element): boolean => [o.panel, o.backdrop].some((el) => el?.contains(on) && !el.contains(panel));
+  /** So is any drag once a sheet opened over this one takes all the input: a long press opened it, and the finger went on. */
+  const covers = (o: Open): boolean => open.indexOf(o) > open.indexOf(entry) && !o.panel.contains(panel) && (o.inert || isModal(o.panel));
+  const mine = (on: Element): boolean => !open.some((o) => theirs(o, on) || covers(o));
+  undo.push(attachSwipe(panel, { onClose: () => close('swipe'), enabled: (on) => sheet && mine(on), grabber: grabber.el, ...(reducedMotion && { reducedMotion }), ...(tuning && { tuning }) }));
   if (grabber.el instanceof HTMLButtonElement) on(grabber.el, 'click', () => close('grabber'));
 
   quiet();

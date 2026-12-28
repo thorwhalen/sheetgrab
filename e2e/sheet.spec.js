@@ -127,6 +127,92 @@ test('a dialog its page closes without a word leaves the page free', async ({ pa
   expect(await page.evaluate(() => [document.querySelectorAll('[data-sheet], [data-sheet-grabber]').length, document.documentElement.style.overflow + document.body.style.overflow + document.documentElement.style.touchAction])).toEqual([0, '']);
 });
 
+test('a swipe on a sheet inside another closes only that one, then one on the outer closes it', { tag: '@firefox' }, async ({ page }) => {
+  await page.goto(URL);
+  await page.evaluate(async () => {
+    const { attachSheet } = await import('/dist/index.js');
+    const add = (parent, id, height) => {
+      const el = Object.assign(document.createElement('div'), { id, className: 'panel', innerHTML: `<p id="${id}-text">${id}</p>` });
+      el.style.height = height;
+      parent.append(el);
+      const sheet = attachSheet(el, { onClose() { sheet.detach(); el.hidden = true; } });
+      return el;
+    };
+    add(add(document.body, 'outer', '500px'), 'inner', '350px');
+  });
+  const middle = async (id) => { const { top, bottom } = await box(page, id); return (top + bottom) / 2; };
+  const y = await middle('#inner-text');
+  const outerMoved = await swipe(page, { x: 195, y }, { x: 195, y: y + 200 }, { during: async () => (await page.evaluate(() => document.getElementById('outer').style.transform)) });
+  await page.waitForTimeout(500);
+  expect([outerMoved, await isOpen(page, 'inner'), await isOpen(page, 'outer')]).toEqual(['', false, true]);
+  const y2 = await middle('#outer-text');
+  await swipe(page, { x: 195, y: y2 }, { x: 195, y: y2 + 200 });
+  await page.waitForTimeout(500);
+  expect(await isOpen(page, 'outer')).toBe(false);
+});
+
+/** Press on the panel, by finger or by mouse on its grabber; a second sheet opens over it meanwhile; then go on down and let go. */
+for (const [by, kind] of [['finger', 'div'], ['finger', 'dialog'], ['mouse', 'div'], ['mouse', 'dialog']]) {
+  test(`a long press that opens a ${kind} over a sheet: the ${by} that goes on closes neither`, async ({ page, browserName }) => {
+    test.skip(by === 'finger' && browserName !== 'chromium', 'needs a real finger');
+    await page.goto(URL);
+    await click(page, '[data-open=panel]');
+    await page.evaluate(async (kind) => {
+      const { attachSheet } = await import('/dist/index.js');
+      const el = Object.assign(document.createElement(kind), { id: 'over', className: 'panel', innerHTML: 'over' });
+      document.getElementById('panel').addEventListener('pointerdown', () => setTimeout(() => {
+        document.body.append(el);
+        el.showModal?.();
+        attachSheet(el, { onClose: (reason) => window.reasons.push(`over: ${reason}`) });
+      }, 50), { once: true });
+    }, kind);
+    const y = (await box(page, '#panel')).top + (by === 'finger' ? 60 : 12);
+    const cdp = by === 'finger' && (await page.context().newCDPSession(page));
+    const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 195, y }] : [] });
+    if (cdp) await touch('touchStart', y);
+    else { await page.mouse.move(195, y); await page.mouse.down(); }
+    await page.waitForTimeout(150);
+    for (let i = 1; i <= 10; i++) {
+      await (cdp ? touch('touchMove', y + 12 * i) : page.mouse.move(195, y + 12 * i));
+      await page.waitForTimeout(16);
+    }
+    await (cdp ? touch('touchEnd') : page.mouse.up());
+    await page.waitForTimeout(400);
+    expect([await isOpen(page, 'panel'), await page.evaluate(() => window.reasons)]).toEqual([true, []]);
+  });
+}
+
+test('a mouse that drags the grabber up and lets go elsewhere has not pressed it; a key on it then does', { tag: '@firefox' }, async ({ page }) => {
+  await page.goto(URL);
+  await click(page, '[data-open=menu]');
+  const { top } = await box(page, '#menu');
+  await page.mouse.move(195, top + 12);
+  await page.mouse.down();
+  await page.mouse.move(195, top - 150, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect([await isOpen(page, 'menu'), await page.evaluate(() => window.reasons)]).toEqual([true, []]);
+  await page.locator('#menu [data-sheet-grabber]').press('Enter');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.reasons)).toEqual(['grabber']);
+});
+
+test('a steep drag on a slider whose thumbs take no pointer closes nothing; one beside it does', { tag: '@firefox' }, async ({ page }) => {
+  await page.goto(URL);
+  await page.evaluate(() => {
+    const thumb = (left) => `<div role="slider" tabindex="0" style="position: absolute; left: ${left}; top: 10px; width: 24px; height: 24px; pointer-events: none; background: #fff"></div>`;
+    document.querySelector('#menu .rows').insertAdjacentHTML('beforebegin', `<div id="area" style="position: relative; height: 44px; touch-action: pan-y"><div style="position: absolute; left: 0; right: 0; top: 20px; height: 4px; background: #888"></div>${thumb('20%')}${thumb('70%')}</div>`);
+  });
+  await click(page, '[data-open=menu]');
+  const steep = async (sel) => {
+    const { top, h } = await box(page, sel);
+    await swipe(page, { x: 90, y: top + h / 2 }, { x: 160, y: top + h / 2 + 120 });
+    await page.waitForTimeout(400);
+    return isOpen(page, 'menu');
+  };
+  expect([await steep('#area'), await steep('#menu .rows button')]).toEqual([true, false]);
+});
+
 test.describe('Back, where the browser sends no close request', () => {
   test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one (checkSheet tries it)');
   const visit = async (page) => {

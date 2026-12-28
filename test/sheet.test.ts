@@ -132,6 +132,102 @@ describe('attachSheet', () => {
   });
 });
 
+describe('a swipe with two sheets open', () => {
+  const closed: string[] = [];
+  const text = (id: string) => document.querySelector(`#${id} > h2`)!;
+  const attach = (id: string, o = {}) => {
+    const s = attachSheet(document.getElementById(id)!, { enabled: () => true, reducedMotion: () => false, onClose: () => (closed.push(id), s.detach()), ...o });
+    return s;
+  };
+  const inside = () => (document.body.innerHTML = '<section id="a"><h2>A</h2><div id="scrim"></div><section id="b"><h2>B</h2></section></section>');
+  const beside = () => (document.body.innerHTML = '<section id="a"><h2>A</h2></section><section id="b"><h2>B</h2></section>');
+  const touch = (on: Element, type: string, y?: number) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'touches', { value: y === undefined ? [] : [{ clientX: 100, clientY: y }] });
+    on.dispatchEvent(e);
+  };
+  /** Drag down from `on` and let go: which sheets moved, and which closed. */
+  const swipe = (on: Element, { before = () => {} } = {}): { moved: string[]; closed: string[] } => {
+    closed.length = 0;
+    touch(on, 'touchstart', 100);
+    before();
+    touch(on, 'touchmove', 200);
+    touch(on, 'touchmove', 300);
+    const moved = [...document.querySelectorAll<HTMLElement>('section')].filter((el) => el.style.transform).map((el) => el.id);
+    touch(on, 'touchend');
+    vi.advanceTimersByTime(1_000);
+    return { moved, closed: [...closed] };
+  };
+  const only = (id: string) => ({ moved: [id], closed: [id] });
+  const none = { moved: [], closed: [] };
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  it.each([['a', 'b'], ['b', 'a']])('one inside the other: a swipe closes only the one it lands on, attached in the order %s, %s', (...order) => {
+    inside();
+    for (const id of order) attach(id);
+    expect(swipe(text('b'))).toEqual(only('b'));
+    expect(swipe(text('a'))).toEqual(only('a'));
+  });
+
+  it('the outer one attached last, the inner still open: each closes on its own swipe, by a grabber of its own', () => {
+    inside();
+    attach('b');
+    const a = attach('a');
+    expect(a.grabber.parentElement!.id).toBe('a');
+    expect(swipe(text('a'))).toEqual(only('a'));
+    attach('a');
+    expect(swipe(text('b'))).toEqual(only('b'));
+    expect(swipe(document.querySelector('#a > button')!)).toEqual(only('a'));
+  });
+
+  it("a drag on a live inner one's backdrop is not the outer one's; one backdrop around both keeps from neither", () => {
+    inside();
+    const a = attach('a', { inert: false });
+    const b = attach('b', { inert: false, backdrop: document.getElementById('scrim') });
+    expect(swipe(document.getElementById('scrim')!)).toEqual(none);
+    b.detach();
+    a.detach();
+    document.body.innerHTML = '<div id="both"><section id="a"><h2>A</h2></section><section id="b"><h2>B</h2></section></div>';
+    const backdrop = document.getElementById('both');
+    attach('a', { inert: false, backdrop });
+    attach('b', { inert: false, backdrop });
+    expect([swipe(text('a')), swipe(text('b'))]).toEqual([only('a'), only('b')]);
+  });
+
+  it("a drag on the inner one's backdrop, or beside it, closes neither", () => {
+    inside();
+    const a = attach('a');
+    const b = attach('b', { backdrop: document.getElementById('scrim') });
+    expect(swipe(document.getElementById('scrim')!)).toEqual(none);
+    // What is inert gives its touches to the panel it is in.
+    expect(swipe(document.getElementById('a')!)).toEqual(none);
+    b.detach();
+    a.detach();
+  });
+
+  it.each([['inside', inside], ['beside', beside]])('both live, one %s the other: each keeps its own swipe', (_where, draw) => {
+    draw();
+    for (const [on, other] of [['a', 'b'], ['b', 'a']] as const) {
+      const sheets = { a: attach('a', { inert: false }), b: attach('b', { inert: false }) };
+      expect(swipe(text(on))).toEqual(only(on));
+      sheets[other].detach();
+    }
+  });
+
+  it.each([['inside', inside], ['beside', beside]])('a long press that opens a second one %s it: the finger that goes on moves neither', (_where, draw) => {
+    draw();
+    const a = attach('a');
+    let b = a;
+    expect(swipe(text('a'), { before: () => void (b = attach('b')) })).toEqual(none);
+    b.detach();
+    a.detach();
+  });
+});
+
 describe('the page held still', () => {
   let panel: HTMLElement;
   let detach: () => void;

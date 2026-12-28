@@ -7,8 +7,8 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { browserName: 'chromium', isMobile: true, ...phone } },
     { name: 'webkit', use: { browserName: 'webkit', isMobile: true, ...phone } },
-    // Firefox emulates no phone: only what does not need one.
-    { name: 'firefox', grep: /Back, where/, grepInvert: /swipe/, use: { browserName: 'firefox', ...phone } },
+    // Firefox emulates no phone: only what does not need one, and what is tagged for it.
+    { name: 'firefox', grep: /@firefox|Back, where(?!.*swipe)/, use: { browserName: 'firefox', ...phone } },
   ],
   webServer: { command: 'node serve.mjs', port: Number(PORT), reuseExistingServer: true },
 });

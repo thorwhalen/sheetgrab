@@ -37,8 +37,8 @@ export const SWIPE_DEFAULTS: Readonly<SwipeTuning> = { closePx: 120, closeShare:
 export interface SwipeOptions {
   /** Close the sheet (called once it has slid away). */
   onClose(): void;
-  /** Whether the element is a sheet now (a panel at the side is not); read at each touch. Default: always. */
-  enabled?(): boolean;
+  /** Whether the element is a sheet now (a panel at the side is not) and a drag from `on`, what the finger came down on, is its own; asked at each touch, and again when the drag is chosen. Default: always. */
+  enabled?(on: Element): boolean;
   /** Whether to skip the slide. Default: the person asked the system for less motion. */
   reducedMotion?(): boolean;
   /** The handle: a drag that starts on it moves the sheet even when its content is scrolled. */
@@ -72,10 +72,22 @@ export function ownsDrag(from: Element | null): boolean {
   return !!field && field === from!.ownerDocument.activeElement;
 }
 
+/** A slider's track is no thicker than this, lying or standing: what is larger both ways is content with a slider in it. */
+const TRACK_PX = 100;
+
+/** Whether `el` takes the finger for a slider in it: one with two thumbs often does, its thumbs taking no pointer themselves. */
+function dragsThumbs(el: Element): boolean {
+  const thumb = [...el.children].some((c) => c.matches('[role="slider"]:not([aria-disabled="true"], [aria-readonly="true"])') && getComputedStyle(c).pointerEvents === 'none');
+  if (!thumb) return false;
+  const { width, height } = el.getBoundingClientRect();
+  return Math.min(width, height) <= TRACK_PX;
+}
+
 /** Whether something between `from` and the sheet takes the drag: scrolled down, or with a drag of its own. */
 function dragTaken(from: Element | null, sheet: Element): boolean {
   if (ownsDrag(from)) return true;
   for (let el = from; el; el = el.parentElement) {
+    if (el !== sheet && dragsThumbs(el)) return true;
     if (el.scrollTop > 0 || getComputedStyle(el).touchAction === 'none') return true;
     if (el === sheet) return false;
   }
@@ -85,7 +97,7 @@ function dragTaken(from: Element | null, sheet: Element): boolean {
 /** Close `sheet` on a swipe down. Returns the detach. */
 export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true, reducedMotion = prefersLessMotion, grabber = null, tuning }: SwipeOptions): () => void {
   const T = { ...SWIPE_DEFAULTS, ...tuning };
-  let start: { x: number; y: number } | null = null;
+  let start: { x: number; y: number; on: Element } | null = null;
   let dragging = false;
   let recent: { t: number; y: number }[] = [];
   /** What the finger came down on: its touch is told to it alone, so once a redraw has taken it out of the sheet the sheet hears no more. */
@@ -128,8 +140,8 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
     if (dragging) restore(reducedMotion() ? 0 : T.slideMs);
   };
 
-  const begin = (x: number, y: number, t: number): void => {
-    start = { x, y };
+  const begin = (x: number, y: number, t: number, on: Element): void => {
+    start = { x, y, on };
     recent = [{ t, y }];
   };
   /** The pointer moved: whether the sheet took it. `free`: the browser has not begun a scroll of its own. */
@@ -139,8 +151,8 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
     if (!dragging) {
       const dx = Math.abs(x - start.x);
       if (Math.max(dx, Math.abs(dy)) < T.slopPx) return false;
-      // Sideways, upwards, or already the browser's own scroll: not a swipe.
-      if (dy < dx * T.steepness || dy < 0 || !free) {
+      // Sideways, upwards, or already the browser's own scroll: not a swipe. Nor is it this sheet's when another has opened since.
+      if (dy < dx * T.steepness || dy < 0 || !free || !enabled(start.on)) {
         forget();
         return false;
       }
@@ -184,12 +196,12 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
 
   const onStart = (e: TouchEvent): void => {
     cancel();
-    if (sliding !== undefined || e.touches.length !== 1 || !enabled() || pinchZoomed()) return;
+    if (sliding !== undefined || e.touches.length !== 1 || !enabled(e.target as Element) || pinchZoomed()) return;
     if (!onGrabber(e.target) && dragTaken(e.target as Element | null, sheet)) return;
     const { clientX, clientY } = e.touches[0]!;
     // A <dialog>'s own backdrop reports the dialog as its target: a drag that starts there is not on the sheet.
     if (e.target === sheet && outside(sheet, clientX, clientY)) return;
-    begin(clientX, clientY, e.timeStamp);
+    begin(clientX, clientY, e.timeStamp, e.target as Element);
     hold(e.target);
   };
   const onMove = (e: TouchEvent): void => {
@@ -219,21 +231,36 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   }
 
   // A mouse or a pen, on the grabber alone (elsewhere it selects text and presses buttons).
+  let pressed: { x: number; y: number } | null = null;
+  /** It has gone further than a press wanders, whichever way. */
   let dragged = false;
+  let settling: ReturnType<typeof setTimeout> | undefined;
   const onDown = (e: PointerEvent): void => {
+    clearTimeout(settling);
+    pressed = null;
     dragged = false;
-    if (e.pointerType === 'touch' || e.button !== 0 || sliding !== undefined || !enabled()) return;
+    if (e.pointerType === 'touch' || e.button !== 0 || sliding !== undefined || !enabled(e.target as Element)) return;
     grabber?.setPointerCapture?.(e.pointerId);
-    begin(e.clientX, e.clientY, e.timeStamp);
+    pressed = { x: e.clientX, y: e.clientY };
+    begin(e.clientX, e.clientY, e.timeStamp, e.target as Element);
   };
   const onPointerMove = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch' && move(e.clientX, e.clientY, e.timeStamp, true)) dragged = true;
+    if (e.pointerType === 'touch') return;
+    if (pressed && Math.max(Math.abs(e.clientX - pressed.x), Math.abs(e.clientY - pressed.y)) >= T.slopPx) dragged = true;
+    move(e.clientX, e.clientY, e.timeStamp, true);
   };
   const onUp = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch') end(e.timeStamp);
+    if (e.pointerType === 'touch') return;
+    pressed = null;
+    // The click that ends the drag, if there is one, comes at once: a later one is a press (or a key).
+    settling = setTimeout(() => (dragged = false));
+    end(e.timeStamp);
   };
   const onLost = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch') cancel();
+    if (e.pointerType === 'touch') return;
+    pressed = null;
+    dragged = false;
+    cancel();
   };
   /** The click that ends a mouse's drag of the grabber is not a press of it. */
   const onClick = (e: MouseEvent): void => {
@@ -255,6 +282,7 @@ export function attachSwipe(sheet: HTMLElement, { onClose, enabled = () => true,
   return () => {
     letGo();
     clearTimeout(sliding);
+    clearTimeout(settling);
     restore();
     sheet.removeEventListener('touchstart', onStart);
     sheet.removeEventListener('touchmove', onMove);
