@@ -252,6 +252,22 @@ test('a steep drag on a slider whose thumbs take no pointer closes nothing; one 
   expect([await steep('#area'), await steep('#menu .rows button')]).toEqual([true, false]);
 });
 
+test('a line drawn on the page behind an open sheet cannot be reached with Tab; a menu drawn over it can', { tag: '@firefox' }, async ({ page, browserName }) => {
+  await page.goto(URL);
+  await click(page, '[data-open=panel]');
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', '<p>not saved <button id="again">try again</button></p>');
+    document.body.insertAdjacentHTML('beforeend', '<div style="position: fixed; bottom: 0; z-index: 9"><button id="item">a menu item</button></div>');
+  });
+  const reached = new Set();
+  for (let i = 0; i < 16; i++) {
+    // Safari's Tab passes buttons over.
+    await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
+    reached.add(await page.evaluate(() => document.activeElement.id));
+  }
+  expect([reached.has('again'), reached.has('item')]).toEqual([false, true]);
+});
+
 test.describe('Back, where the browser sends no close request', () => {
   test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one (checkSheet tries it)');
   const visit = async (page) => {

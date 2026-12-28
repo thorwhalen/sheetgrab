@@ -132,6 +132,52 @@ describe('attachSheet', () => {
   });
 });
 
+describe('what is drawn beside an open sheet after it opened', () => {
+  const tall = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+  const add = (html: string, to: Element = document.body): Element => (to.insertAdjacentHTML('beforeend', html), to.lastElementChild!);
+  /** Whether each is inert, once the page has settled. */
+  const inert = async (...els: Element[]) => (await new Promise((r) => setTimeout(r)), els.map((el) => el.hasAttribute('inert')));
+  let panel: HTMLElement;
+  beforeEach(() => {
+    tall.mockImplementation(function (this: HTMLElement) { return { height: this.textContent ? 20 : 0, width: 300 } as DOMRect; });
+    document.body.innerHTML = '<div id="root"><main>page</main><section id="p">sheet</section></div><div id="toasts" style="position: fixed">undo</div>';
+    panel = document.getElementById('p')!;
+  });
+  afterEach(() => {
+    tall.mockReset();
+    document.body.innerHTML = '';
+  });
+
+  it('is inert like the rest when it takes room in the page, wherever beside the sheet it comes, and free again after', async () => {
+    const s = attachSheet(panel, { onClose: () => undefined, enabled: () => true });
+    const late = [add('<p>not saved <button>again</button></p>'), add('<p>not saved</p>', document.getElementById('root')!)];
+    expect(await inert(...late)).toEqual([true, true]);
+    s.detach();
+    expect(await inert(...late, add('<p>later</p>'))).toEqual([false, false, false]);
+  });
+
+  it('stays live when it floats over the page: a menu or a toast the sheet itself brought up, or the empty place one is drawn in', async () => {
+    const s = attachSheet(panel, { onClose: () => undefined, enabled: () => true });
+    const place = add('<div></div>');
+    expect(await inert(add('<div style="position: fixed">menu</div>'), add('<div style="position: absolute">menu</div>'), place, add('<b>row</b>', panel))).toEqual([false, false, false, false]);
+    s.detach();
+  });
+
+  it('leaves what the host made live again alone', async () => {
+    const s = attachSheet(panel, { onClose: () => undefined, enabled: () => true });
+    const toasts = document.getElementById('toasts')!;
+    toasts.removeAttribute('inert');
+    expect(await inert(add('<p>late</p>'), toasts)).toEqual([true, false]);
+    s.detach();
+  });
+
+  it('is left alone by a sheet that makes nothing inert', async () => {
+    const s = attachSheet(panel, { onClose: () => undefined, enabled: () => true, inert: false });
+    expect(await inert(add('<p>late</p>'))).toEqual([false]);
+    s.detach();
+  });
+});
+
 describe('a swipe with two sheets open', () => {
   const closed: string[] = [];
   const text = (id: string) => document.querySelector(`#${id} > h2`)!;

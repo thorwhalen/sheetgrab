@@ -115,22 +115,34 @@ function isModal(el: Element): boolean {
 /** The open sheets, the top one last. */
 const open: Open[] = [];
 let quieted: Element[] = [];
+let newcomers: MutationObserver | null = null;
 
-/** Make inert everything but the open sheets from the topmost that asks for it up, and their backdrops. */
+/** Whether an element takes room in the page, and so lies under a sheet. What floats over the page (a menu, a toast) does not, nor the empty place one is drawn in. */
+const inPage = (el: Element): boolean => !/^(fixed|absolute)$/.test(getComputedStyle(el).position) && el.getBoundingClientRect().height > 0;
+
+/**
+ * Make inert everything but the open sheets from the topmost that asks for it up, and their backdrops;
+ * and what the page draws beside them later, if it lies under them: what floats is on top, brought up by the sheet itself as a rule.
+ */
 function quiet(): void {
+  newcomers?.disconnect();
+  newcomers = null;
   for (const el of quieted.splice(0)) el.removeAttribute('inert');
   const first = open.map((o) => o.inert).lastIndexOf(true);
   if (first < 0) return;
   const live = open.slice(first).flatMap((o) => (o.backdrop ? [o.panel, o.backdrop] : [o.panel]));
+  const hush = (el: Element): void => {
+    if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) return;
+    if (live.some((l) => el.contains(l))) return walk(el);
+    el.setAttribute('inert', '');
+    quieted.push(el);
+  };
+  newcomers = new MutationObserver((changes) => {
+    for (const { addedNodes } of changes) for (const el of addedNodes) if (el instanceof Element && el.isConnected && inPage(el)) hush(el);
+  });
   const walk = (parent: Element): void => {
-    for (const el of parent.children) {
-      if (live.includes(el as HTMLElement) || el.hasAttribute('inert') || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) continue;
-      if (live.some((l) => el.contains(l))) walk(el);
-      else {
-        el.setAttribute('inert', '');
-        quieted.push(el);
-      }
-    }
+    newcomers!.observe(parent, { childList: true });
+    for (const el of parent.children) hush(el);
   };
   walk(document.body);
 }
