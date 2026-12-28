@@ -343,6 +343,15 @@ describe('a mouse on the grabber', () => {
     expect([onClick.mock.calls.length, onClose.mock.calls.length]).toEqual([0, 0]);
   });
 
+  it('a drag down that ends with another button held closes', () => {
+    send('pointerdown', 100, 100);
+    send('pointermove', 100, 300);
+    send('pointermove', 100, 300, 2, 3);
+    send('pointermove', 100, 300, 0, 2);
+    vi.advanceTimersByTime(500);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('the other button drags nothing', () => {
     send('pointerdown', 100, 100, 2, 2);
     send('pointermove', 100, 400, -1, 2);
