@@ -151,25 +151,36 @@ test('a swipe on a sheet inside another closes only that one, then one on the ou
   expect(await isOpen(page, 'outer')).toBe(false);
 });
 
-test('a long press that opens a sheet over another: the finger that goes on closes neither', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'needs a real finger');
-  await page.goto(URL);
-  await click(page, '[data-open=panel]');
-  await page.evaluate(async () => {
-    const { attachSheet } = await import('/dist/index.js');
-    const el = Object.assign(document.createElement('div'), { id: 'over', className: 'panel', innerHTML: 'over' });
-    document.getElementById('panel').addEventListener('touchstart', () => setTimeout(() => { document.body.append(el); attachSheet(el, { onClose() {} }); }, 50), { once: true });
+/** Press on the panel, by finger or by mouse on its grabber; a second sheet opens over it meanwhile; then go on down and let go. */
+for (const [by, kind] of [['finger', 'div'], ['finger', 'dialog'], ['mouse', 'div'], ['mouse', 'dialog']]) {
+  test(`a long press that opens a ${kind} over a sheet: the ${by} that goes on closes neither`, async ({ page, browserName }) => {
+    test.skip(by === 'finger' && browserName !== 'chromium', 'needs a real finger');
+    await page.goto(URL);
+    await click(page, '[data-open=panel]');
+    await page.evaluate(async (kind) => {
+      const { attachSheet } = await import('/dist/index.js');
+      const el = Object.assign(document.createElement(kind), { id: 'over', className: 'panel', innerHTML: 'over' });
+      document.getElementById('panel').addEventListener('pointerdown', () => setTimeout(() => {
+        document.body.append(el);
+        el.showModal?.();
+        attachSheet(el, { onClose: (reason) => window.reasons.push(`over: ${reason}`) });
+      }, 50), { once: true });
+    }, kind);
+    const y = (await box(page, '#panel')).top + (by === 'finger' ? 60 : 12);
+    const cdp = by === 'finger' && (await page.context().newCDPSession(page));
+    const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 195, y }] : [] });
+    if (cdp) await touch('touchStart', y);
+    else { await page.mouse.move(195, y); await page.mouse.down(); }
+    await page.waitForTimeout(150);
+    for (let i = 1; i <= 10; i++) {
+      await (cdp ? touch('touchMove', y + 12 * i) : page.mouse.move(195, y + 12 * i));
+      await page.waitForTimeout(16);
+    }
+    await (cdp ? touch('touchEnd') : page.mouse.up());
+    await page.waitForTimeout(400);
+    expect([await isOpen(page, 'panel'), await page.evaluate(() => window.reasons)]).toEqual([true, []]);
   });
-  const { top } = await box(page, '#panel');
-  const cdp = await page.context().newCDPSession(page);
-  const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y ? [{ x: 195, y }] : [] });
-  await touch('touchStart', top + 60);
-  await page.waitForTimeout(150);
-  for (let i = 1; i <= 10; i++) { await touch('touchMove', top + 60 + 15 * i); await page.waitForTimeout(16); }
-  await touch('touchEnd');
-  await page.waitForTimeout(400);
-  expect([await isOpen(page, 'panel'), await page.evaluate(() => window.reasons)]).toEqual([true, []]);
-});
+}
 
 test('a mouse that drags the grabber up and lets go elsewhere has not pressed it; a key on it then does', { tag: '@firefox' }, async ({ page }) => {
   await page.goto(URL);

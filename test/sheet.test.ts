@@ -173,6 +173,31 @@ describe('a swipe with two sheets open', () => {
     expect(swipe(text('a'))).toEqual(only('a'));
   });
 
+  it('the outer one attached last, the inner still open: each closes on its own swipe, by a grabber of its own', () => {
+    inside();
+    attach('b');
+    const a = attach('a');
+    expect(a.grabber.parentElement!.id).toBe('a');
+    expect(swipe(text('a'))).toEqual(only('a'));
+    attach('a');
+    expect(swipe(text('b'))).toEqual(only('b'));
+    expect(swipe(document.querySelector('#a > button')!)).toEqual(only('a'));
+  });
+
+  it("a drag on a live inner one's backdrop is not the outer one's; one backdrop around both keeps from neither", () => {
+    inside();
+    const a = attach('a', { inert: false });
+    const b = attach('b', { inert: false, backdrop: document.getElementById('scrim') });
+    expect(swipe(document.getElementById('scrim')!)).toEqual(none);
+    b.detach();
+    a.detach();
+    document.body.innerHTML = '<div id="both"><section id="a"><h2>A</h2></section><section id="b"><h2>B</h2></section></div>';
+    const backdrop = document.getElementById('both');
+    attach('a', { inert: false, backdrop });
+    attach('b', { inert: false, backdrop });
+    expect([swipe(text('a')), swipe(text('b'))]).toEqual([only('a'), only('b')]);
+  });
+
   it("a drag on the inner one's backdrop, or beside it, closes neither", () => {
     inside();
     const a = attach('a');
