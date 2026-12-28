@@ -132,6 +132,40 @@ describe('attachSheet', () => {
   });
 });
 
+describe('a sheet inside another', () => {
+  it('a swipe belongs to the sheet it lands on: the one around it neither moves nor closes, until that one is gone', () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<section id="a"><h2>A</h2><div id="scrim"></div><section id="b"><h2>B</h2></section></section>';
+    const [a, b] = ['a', 'b'].map((id) => document.getElementById(id)!) as [HTMLElement, HTMLElement];
+    const [closeA, closeB] = [vi.fn(), vi.fn()];
+    const o = { enabled: () => true, reducedMotion: () => false };
+    const outer = attachSheet(a, { ...o, onClose: closeA });
+    const inner = attachSheet(b, { ...o, backdrop: document.getElementById('scrim'), onClose: closeB });
+    /** Drag down on `on`; whether A followed. */
+    const swipe = (on: Element): boolean => {
+      const send = (type: string, y?: number) => {
+        const e = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(e, 'touches', { value: y === undefined ? [] : [{ clientX: 100, clientY: y }] });
+        on.dispatchEvent(e);
+      };
+      send('touchstart', 100);
+      send('touchmove', 200);
+      send('touchmove', 300);
+      const followed = a.style.transform !== '';
+      send('touchend');
+      vi.advanceTimersByTime(1_000);
+      return followed;
+    };
+    const calls = () => [closeA.mock.calls.length, closeB.mock.calls.length];
+    expect([swipe(b.querySelector('h2')!), calls()]).toEqual([false, [0, 1]]);
+    expect([swipe(document.getElementById('scrim')!), calls()]).toEqual([false, [0, 1]]);
+    inner.detach();
+    expect([swipe(a.querySelector('h2')!), calls()]).toEqual([true, [1, 1]]);
+    outer.detach();
+    vi.useRealTimers();
+  });
+});
+
 describe('the page held still', () => {
   let panel: HTMLElement;
   let detach: () => void;

@@ -190,7 +190,9 @@ export function attachSheet(panel: HTMLElement, options: SheetOptions): Attached
   };
   measure();
   on(window, 'resize', measure);
-  undo.push(attachSwipe(panel, { onClose: () => close('swipe'), enabled: () => sheet, grabber: grabber.el, ...(reducedMotion && { reducedMotion }), ...(tuning && { tuning }) }));
+  // A touch on a sheet drawn inside this one, or on its backdrop, comes here too: it is that sheet's.
+  const holdsAnother = (): boolean => open.some((o) => o.panel !== panel && panel.contains(o.panel));
+  undo.push(attachSwipe(panel, { onClose: () => close('swipe'), enabled: () => sheet && !holdsAnother(), grabber: grabber.el, ...(reducedMotion && { reducedMotion }), ...(tuning && { tuning }) }));
   if (grabber.el instanceof HTMLButtonElement) on(grabber.el, 'click', () => close('grabber'));
 
   quiet();

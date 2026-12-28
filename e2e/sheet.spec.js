@@ -127,6 +127,30 @@ test('a dialog its page closes without a word leaves the page free', async ({ pa
   expect(await page.evaluate(() => [document.querySelectorAll('[data-sheet], [data-sheet-grabber]').length, document.documentElement.style.overflow + document.body.style.overflow + document.documentElement.style.touchAction])).toEqual([0, '']);
 });
 
+test('a swipe on a sheet inside another closes only that one, then one on the outer closes it', { tag: '@firefox' }, async ({ page }) => {
+  await page.goto(URL);
+  await page.evaluate(async () => {
+    const { attachSheet } = await import('/dist/index.js');
+    const add = (parent, id, height) => {
+      const el = Object.assign(document.createElement('div'), { id, className: 'panel', innerHTML: `<p id="${id}-text">${id}</p>` });
+      el.style.height = height;
+      parent.append(el);
+      const sheet = attachSheet(el, { onClose() { sheet.detach(); el.hidden = true; } });
+      return el;
+    };
+    add(add(document.body, 'outer', '500px'), 'inner', '350px');
+  });
+  const middle = async (id) => { const { top, bottom } = await box(page, id); return (top + bottom) / 2; };
+  const y = await middle('#inner-text');
+  const outerMoved = await swipe(page, { x: 195, y }, { x: 195, y: y + 200 }, { during: async () => (await page.evaluate(() => document.getElementById('outer').style.transform)) });
+  await page.waitForTimeout(500);
+  expect([outerMoved, await isOpen(page, 'inner'), await isOpen(page, 'outer')]).toEqual(['', false, true]);
+  const y2 = await middle('#outer-text');
+  await swipe(page, { x: 195, y: y2 }, { x: 195, y: y2 + 200 });
+  await page.waitForTimeout(500);
+  expect(await isOpen(page, 'outer')).toBe(false);
+});
+
 test.describe('Back, where the browser sends no close request', () => {
   test.skip(({ browserName }) => browserName === 'chromium', 'Chromium sends one (checkSheet tries it)');
   const visit = async (page) => {
