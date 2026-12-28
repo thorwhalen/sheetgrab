@@ -277,6 +277,7 @@ const LATE = {
   'a line in a wrapper without a box': [`<div style="display: contents"><p>${button}</p></div>`, true],
   'a menu': [`<div style="position: absolute; top: 20px; left: 20px; z-index: 9">${button}</div>`, false],
   'one in a wrapper of its own': [`<div><div style="position: fixed; top: 20px; left: 20px; z-index: 9">${button}</div></div>`, false],
+  'one in a wrapper with room of its own': [`<div style="padding: 8px"><span>saved</span><div style="position: fixed; top: 20px; left: 20px; z-index: 9">${button}</div></div>`, false],
   'one still to be placed': [`<div style="position: fixed; top: 20px; left: 20px; visibility: hidden">${button}</div>`, false],
   'one still to be raised over the backdrop': [`<div style="position: fixed; top: 20px; left: 20px">${button}</div>`, false],
   'one still clipped away': [`<div style="position: fixed; top: 20px; left: 20px; z-index: 9; clip-path: inset(0 0 100% 0)">${button}</div>`, false],

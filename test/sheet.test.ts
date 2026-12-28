@@ -176,6 +176,43 @@ describe('what is drawn beside an open sheet after it opened', () => {
     s.detach();
   });
 
+  it('stays live, a line too, when the sheet closes before it is looked at', async () => {
+    const s = attachSheet(panel, { onClose: () => undefined, enabled: () => true });
+    const line = add('<p>saved</p>');
+    await null;
+    s.detach();
+    expect(await inert(line)).toEqual([false]);
+  });
+
+  it('a toast drawn over a second sheet stays live once that closes, at once or later, and when the first is attached again', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<section id="q">second</section>');
+    const options = { onClose: () => undefined, enabled: () => true };
+    let s = attachSheet(panel, options);
+    const second = () => attachSheet(document.getElementById('q')!, options);
+    let q = second();
+    const late = [add('<div style="position: fixed">undo</div>'), add('<p>not saved</p>')];
+    expect(await inert(...late)).toEqual([false, true]);
+    q.detach();
+    expect(await inert(...late)).toEqual([false, true]);
+    q = second();
+    late.push(add('<div style="position: fixed">undo</div>'), add('<p>not saved</p>'));
+    q.detach();
+    expect(await inert(...late)).toEqual([false, true, false, true]);
+    late.push(add('<div style="position: fixed">undo</div>'));
+    s.detach();
+    s = attachSheet(panel, options);
+    expect(await inert(...late)).toEqual([false, true, false, true, false]);
+    // Drawn, and taken away again before it is looked at: looked at when it is back.
+    const gone = add('<p>x</p>');
+    await null;
+    gone.remove();
+    await inert();
+    document.body.append(gone);
+    expect(await inert(gone)).toEqual([true]);
+    s.detach();
+    expect(await inert(...late, gone)).toEqual([false, false, false, false, false, false]);
+  });
+
   it('a toast that came over one sheet is live again once a second one has closed; a line under both never is', async () => {
     document.body.insertAdjacentHTML('beforeend', '<section id="q">second</section>');
     const options = { onClose: () => undefined, enabled: () => true };
